@@ -1,5 +1,6 @@
 import { txt as tr, errorText } from "./i18n";
 
+import { presetLabel } from "./PresetSelect";
 import { useEffect, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { request, time, type Cut } from "./model";
@@ -7,6 +8,7 @@ type Flag = { start: number; end: number; reason: string };
 type Report = {
   state: string;
   automatic?: boolean;
+  preset?: string;
   message?: string;
   summary?: string[];
   joins?: {
@@ -34,7 +36,7 @@ type Props = {
   seekSource: (n: number) => void;
   onClose: () => void;
   autosave: boolean;
-  startReview: () => Promise<void>;
+  startReview: () => void;
   refresh: (notice: string) => Promise<void>;
 };
 export function Review({
@@ -93,7 +95,7 @@ export function Review({
     setError("");
     try {
       if (action === "review") {
-        await startReview();
+        startReview();
         return;
       }
       const r = await request<{ disk: { error?: string } }>(url + action, {
@@ -166,6 +168,12 @@ export function Review({
                   ? tr("上次复核 · 原录时间 · 当前剪辑可能已调整")
                   : tr("复核完成 · 原录时间 · 尚未改动时间线")}
               </small>
+              {report.preset && (
+                <p>
+                  <strong>{tr("choosePreset")}</strong>
+                  {presetLabel(report.preset)}
+                </p>
+              )}
               {report.automatic && (
                 <p>
                   <strong>{tr("自动试剪")}</strong>

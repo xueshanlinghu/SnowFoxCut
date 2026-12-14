@@ -1,7 +1,8 @@
 import subprocess
-from pathlib import Path
 
 import numpy as np
+
+from .environment import require_model
 
 HZ = 16000
 
@@ -30,15 +31,7 @@ def spans(mask):
 def transcribe(signal, progress=None):
     import mlx_whisper
 
-    cache = (
-        Path.home()
-        / ".cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo/snapshots"
-    )
-    model = next(
-        (p for p in cache.glob("*") if (p / "weights.safetensors").is_file()), None
-    )
-    if not model:
-        raise ValueError("缺少本地转写模型")
+    model = require_model()
     rows = []
     # Keep overlapping windows for reviewing false starts, never splice words by ASR time.
     for offset in range(0, len(signal) // HZ, 22):
@@ -72,15 +65,7 @@ def pause_words(signal, left, right):
     """Decode a short independent window so the model is less likely to collapse a restart."""
     import mlx_whisper
 
-    cache = (
-        Path.home()
-        / ".cache/huggingface/hub/models--mlx-community--whisper-large-v3-turbo/snapshots"
-    )
-    model = next(
-        (p for p in cache.glob("*") if (p / "weights.safetensors").is_file()), None
-    )
-    if not model:
-        raise ValueError("缺少本地转写模型")
+    model = require_model()
     start = max(0, int(left) - 3)
     result = mlx_whisper.transcribe(
         signal[start * HZ : (int(right) + 10) * HZ],

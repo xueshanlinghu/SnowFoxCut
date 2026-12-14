@@ -4,9 +4,10 @@ import { errorText } from "./i18n";
 export type Task = {
   state: "running" | "done" | "failed" | "cancelled" | "idle";
   id: string;
-  kind: "open" | "edit" | "render";
+  kind: "open" | "edit" | "render" | "download";
   job: string;
   name?: string;
+  preset?: string;
   step: string;
   percent: number | null;
   elapsed: number;
@@ -59,14 +60,17 @@ export function useTasks(onFinish: (t: Task) => void) {
       show(true);
       return;
     }
-    retry.current = () => void submit(endpoint, body);
+    // An edit must obtain fresh consent and a fresh project revision on every retry.
+    retry.current = endpoint.endsWith("/review")
+      ? undefined
+      : () => void submit(endpoint, body);
     pending.current = true;
     setConnecting(true);
     fail("");
     try {
       const t = await request<Task>(endpoint, body);
       accept(t, true);
-      show(true);
+      show(t.kind !== "download");
     } catch (e) {
       fail(errorText(e));
     } finally {

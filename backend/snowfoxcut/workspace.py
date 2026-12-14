@@ -2,15 +2,15 @@
 
 import hashlib
 import json
-import os
 import shutil
 import tempfile
 from pathlib import Path
 
-from . import cam
+from . import cam, settings
 from .detect import detect
 from .library import save
 from .media import HZ, envelope, pause_words, pcm, transcribe
+from .protection import locked
 from .render import proxy
 from .sources import click_times, inspect_sources, version_of
 from .tasks import encode
@@ -182,12 +182,17 @@ def open_project(path, jobs, task, *, fresh=False):
 
 def prepare_review(folder, plan, task):
     """Defer transcription and local detection until explicit Auto edit."""
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    if not plan.get("linked"):
+    if plan.get("linked"):
+        cam.guard(folder, plan)
+    previous = plan.get(
+        "detection",
+        settings.detection(settings.BASE),
+    )
+    changed = previous != settings.detection()
+    if not plan.get("linked") and not changed:
         return plan
-    cam.guard(folder, plan)
     rows = json.loads((folder / "asr.json").read_bytes())
-    if plan.get("analyzed") and rows:
+    if plan.get("analyzed") and rows and not changed:
         return plan
     task.report("transcribe", 0)
     audio = pcm(folder / "source.mp4", 1)
@@ -210,19 +215,23 @@ def prepare_review(folder, plan, task):
         return pause_words(x, l, r)
 
     candidates = detect(
-        audio, rows, plan["clicks"], plan["fps"], plan["frames"], recheck=recheck
+        audio,
+        rows,
+        plan.get("clicks", []),
+        plan["fps"],
+        plan["frames"],
+        recheck=recheck,
     )
+    retained = [c for c in plan["cuts"] if not changed or locked(c) or c.get("editId")]
     extra = [
         c
         for c in candidates
-        if not any(
-            c["start"] < m["end"] and m["start"] < c["end"] for m in plan["cuts"]
-        )
+        if not any(c["start"] < m["end"] and m["start"] < c["end"] for m in retained)
     ]
     draft = {
         **plan,
         "analyzed": True,
-        "cuts": sorted(plan["cuts"] + extra, key=lambda c: c["start"]),
+        "cuts": sorted(retained + extra, key=lambda c: c["start"]),
     }
     save(folder / "machine.json", draft)
     return draft

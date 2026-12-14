@@ -1,0 +1,249 @@
+.cc-modal.pref-modal {
+  width: min(640px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  max-height: min(90dvh, 830px);
+  overflow: hidden;
+}
+.pref-modal .cc-panelhead h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pref-modal .cc-panelhead h2 svg {
+  color: var(--blue);
+}
+.pref-modal form {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-bottom: 72px;
+}
+.pref-modal fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.pref-content {
+  padding: 18px 22px 0;
+  line-height: 1.5;
+}
+.pref-content .cc-actions {
+  position: sticky;
+  bottom: 0;
+  margin: 18px -22px 0;
+  background: var(--paper);
+  z-index: 2;
+  padding-inline: 22px;
+}
+.pref-content h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+}
+.pref-content small,
+.pref-content p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+}
+.pref-content small {
+  display: block;
+}
+.pref-row,
+.pref-field,
+.pref-number,
+.pref-check,
+.pref-create label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.pref-row {
+  flex-wrap: wrap;
+}
+.pref-content .pref-link,
+.pref-content .pref-test {
+  min-height: 32px;
+  color: var(--blue);
+  font-size: 13px;
+  background: var(--tint);
+  padding-inline: 10px;
+}
+.pref-content .pref-link {
+  margin-left: auto;
+}
+.pref-reset {
+  margin-right: auto;
+  color: var(--muted);
+}
+.pref-content select,
+.pref-content input {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 6px 10px;
+  min-height: 34px;
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+}
+.pref-content input:focus,
+.pref-content select:focus {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.pref-content input:invalid {
+  border-color: var(--priority);
+}
+.pref-content select {
+  max-width: 218px;
+}
+.pref-grid,
+.pref-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 26px;
+  row-gap: 10px;
+}
+.pref-section {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+  margin-top: 16px;
+}
+.pref-section > .pref-grid,
+.pref-section > small,
+.pref-model > p {
+  margin-top: 9px;
+}
+.pref-field {
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 14px;
+  gap: 5px;
+}
+.pref-number {
+  gap: 7px;
+  flex: none;
+}
+.pref-number input {
+  width: 80px;
+  font-variant-numeric: tabular-nums;
+  padding-inline: 8px;
+}
+.pref-number small {
+  min-width: 16px;
+}
+.pref-content .pref-info,
+.pref-create,
+.pref-stats {
+  background: var(--soft);
+  padding: 12px 14px;
+  border-radius: 8px;
+  margin-top: 14px;
+}
+.pref-create input {
+  flex: 1;
+}
+.pref-create small:not(:empty) {
+  margin-top: 6px;
+}
+.pref-badge {
+  color: #147655;
+  background: #e7f7ef;
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-weight: 550;
+}
+:root[data-theme="dark"] .pref-badge {
+  color: #8ce0c6;
+  background: #133a32;
+}
+.pref-check {
+  font-size: 14px;
+  gap: 7px;
+}
+.pref-check svg {
+  color: #189b70;
+}
+.pref-check small {
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pref-modal [role="alert"],
+.pref-modal .bad {
+  color: var(--priority);
+}
+.pref-modal .pref-error {
+  padding: 10px 22px;
+  background: var(--soft);
+  margin: 0;
+}
+.pref-content .pref-model-hint {
+  margin-top: 6px;
+}
+.agent-fields {
+  margin-top: 12px;
+}
+.agent-fields label {
+  font-size: 13px;
+  color: var(--muted);
+}
+.agent-fields select,
+#custom-model {
+  display: block;
+  width: 100%;
+  max-width: none;
+  margin-top: 6px;
+  font-size: 14px;
+}
+.test-row {
+  margin-top: 12px;
+}
+.test-row small {
+  flex: 1;
+  min-width: 160px;
+}
+.pref-stats {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.pref-stats b {
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 570px) {
+  .pref-content {
+    padding-inline: 14px;
+  }
+  .pref-grid {
+    grid-template-columns: 1fr;
+  }
+  .pref-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pref-row {
+    gap: 8px;
+  }
+  .pref-content .cc-actions {
+    margin-inline: -14px;
+    padding-inline: 14px;
+  }
+  .pref-content select {
+    max-width: 100%;
+  }
+  .pref-content #preset {
+    max-width: 58%;
+  }
+  .pref-content .pref-link {
+    margin-left: 0;
+  }
+}

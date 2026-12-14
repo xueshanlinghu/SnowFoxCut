@@ -1,0 +1,66 @@
+.cc-modal.edit-confirm {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.edit-confirm .cc-panelhead h2,
+.edit-confirm .edit-preset {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.edit-confirm .cc-panelhead h2 svg {
+  color: var(--blue);
+}
+.edit-confirm .cc-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.edit-confirm h3 {
+  line-height: 1.5;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.edit-confirm section {
+  padding: 13px 15px;
+  margin: 15px 0;
+  background: var(--soft);
+  border-radius: 9px;
+}
+.edit-confirm label {
+  font-weight: 550;
+}
+.edit-confirm .edit-preset {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.edit-confirm select {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  font: inherit;
+  padding: 6px 10px;
+  border-radius: 7px;
+  min-width: 160px;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.edit-confirm select:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.edit-confirm .cc-body small {
+  margin-top: 8px;
+}
+.edit-confirm .cc-body small + small,
+.edit-confirm .cc-body p + p {
+  margin-top: 3px;
+}
+.edit-confirm .cc-body section + p {
+  color: var(--ink);
+  font-weight: 500;
+}
+.edit-confirm .cc-body [role="alert"] {
+  color: var(--priority);
+}

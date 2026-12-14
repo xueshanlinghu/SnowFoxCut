@@ -4,8 +4,8 @@ import numpy as np
 
 from .detect import normalize
 from .media import spans
-
-MIN_BREAK = 1.5
+from .protection import locked
+from .settings import values
 
 
 def opening(rows, first, last, onset):
@@ -46,14 +46,15 @@ def group(plan, rows, wave):
     valleys = [
         (float(a) / 100, float(b) / 100) for a, b in spans(wave < -39) if b - a >= 40
     ]
+    minimum = values()["restart"]
     cuts = []
     backups = {}
     for current in plan["cuts"]:
         prev = cuts[-1] if cuts else None
         if (
             not prev
-            or prev.get("editId")
-            or current.get("editId")
+            or locked(prev)
+            or locked(current)
             or prev["kind"] not in ("停顿", "疑似重录", "重录")
             or current["kind"] != "停顿"
         ):
@@ -68,7 +69,7 @@ def group(plan, rows, wave):
         if (
             not left
             or not right
-            or right[1] - right[0] < MIN_BREAK
+            or right[1] - right[0] < minimum
             or not 0.2 <= right[0] - left[1] < 5
             or (end - start) / fps > 45
         ):

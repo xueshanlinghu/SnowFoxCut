@@ -1,3 +1,4 @@
+import { settingsStrings } from "./src/settingsStrings.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -23,6 +24,7 @@ test("Keyboard and file menu wording select the host platform", () => {
 });
 test("Editor labels have English text, preserving interpolation variables", () => {
   const keys = new Set([
+    ...Object.keys(settingsStrings),
     ...Object.keys(editorStrings),
     ...Object.keys(summaries),
     ...Object.values(labels).map((v) => v[0]),
@@ -36,6 +38,7 @@ test("Editor labels have English text, preserving interpolation variables", () =
   }
   for (const [zh, en] of [
     ...Object.entries(editorStrings),
+    ...Object.values(settingsStrings),
     ...Object.values(summaries),
     ...Object.values(labels),
   ]) {
@@ -74,4 +77,63 @@ test("The application and npm metadata use the shared three-part version", () =>
   const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
   for (const item of [pkg, lock, lock.packages[""]])
     assert.equal(item.version, version);
+});
+
+import { playlist } from "./src/audition.ts";
+import { insertEdits } from "./src/editing.ts";
+import { speechIndex } from "./src/listening.ts";
+
+test("Audition uses edited spans, preserves kept speech and jumps to the next marker", () => {
+  const cuts = [
+    { start: 10, end: 20, enabled: true, listen: true },
+    { start: 41, end: 47, enabled: true },
+    { start: 61, end: 70, enabled: false, listen: true, locked: true },
+  ];
+  const seq = compose(cuts, 100);
+  const queue = playlist(seq, cuts, 10, 1);
+  assert.equal(queue.total, 40);
+  assert.deepEqual(queue.spans, [
+    [0, 10],
+    [20, 30],
+    [51, 71],
+  ]);
+  assert.deepEqual(queue.at(10), { index: 0, slot: 0, frame: 10, raw: 20 });
+  assert.deepEqual(queue.at(20), { index: 2, slot: 1, frame: 35, raw: 51 });
+  assert.equal(queue.at(30).raw, 61);
+  assert.equal(queue.at(40), null);
+});
+test("Playlist truncates correctly at edges and handles no flags", () => {
+  const cuts = [
+    { start: 0, end: 5, enabled: true, listen: true },
+    { start: 95, end: 100, enabled: true, listen: true },
+  ];
+  const seq = compose(cuts, 100);
+  assert.deepEqual(playlist(seq, cuts, 10, 1.5).spans, [
+    [5, 20],
+    [80, 95],
+  ]);
+  assert.equal(playlist(seq, [], 10, 3).at(0), null);
+});
+test("Protect restored speech and support unlocking legacy manual decisions", () => {
+  const edit = { start: 12, end: 16, enabled: true };
+  const original = { start: 10, end: 20, enabled: false, locked: true };
+  assert.throws(() => insertEdits([original], [edit]), /protectConflict/);
+  assert.equal(
+    compose([{ ...original, editId: "old", locked: false }], 30).markers[0]
+      .locked,
+    false,
+  );
+  assert.equal(
+    compose([{ start: 1, end: 5, enabled: true, editId: "old" }], 30).markers[0]
+      .locked,
+    true,
+  );
+});
+test("Priority threshold follows preset and still excludes silent waits", () => {
+  const rows = [{ text: "口播", start: 0, end: 5 }];
+  const cut = { start: 0, end: 150, enabled: true };
+  const wave = Array(500).fill(-20);
+  assert.equal(speechIndex(rows, wave, 30, 4)(cut), true);
+  assert.equal(speechIndex(rows, wave, 30, 6)(cut), false);
+  assert.equal(speechIndex(rows, Array(500).fill(-60), 30, 4)(cut), false);
 });

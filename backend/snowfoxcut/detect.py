@@ -158,7 +158,7 @@ def detect(x, rows, actions, fps, frames, *, recheck=None):
     pauses = [
         (a, b)
         for a, b in valleys
-        if b - a >= 0.82 and a > 0.1 and b < frames / fps - 0.1
+        if b - a >= settings["pause"] and a > 0.1 and b < frames / fps - 0.1
     ]
     out = []
 

@@ -3,6 +3,7 @@ export type Cut = {
   end: number;
   kind: string;
   editId?: string;
+  locked?: boolean;
   created?: number;
   covered?: Cut[];
   text: string;
@@ -15,6 +16,7 @@ export type Cut = {
   review: boolean;
   clicks: number;
 };
+export const isLocked = (c: Cut) => c.locked ?? !!c.editId;
 export type Clip = {
   from: number;
   to: number;
@@ -123,6 +125,7 @@ export function compose(
     kind: c.kind,
     listen: !!c.listen,
     longSpeech: !!c.longSpeech,
+    locked: isLocked(c),
     manual: c.origin === "手动" || (!c.origin && c.kind === "手动剪切"),
     state: c.review
       ? "待复核"

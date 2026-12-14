@@ -12,6 +12,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { txt as t, osText, errorText } from "./i18n";
+import { presetLabel } from "./PresetSelect";
+import type { Command } from "./desktopTypes";
 import { keys } from "./platform";
 import { request } from "./model";
 import type { TaskController, Task } from "./useTasks";
@@ -20,6 +22,7 @@ const clock = (s: number) =>
   ":" +
   String(Math.floor(s % 60)).padStart(2, "0");
 const stages = {
+  download: ["download"],
   open: ["picker", "inspect", "timeline", "preview", "combine", "wave"],
   edit: ["inspect", "transcribe", "detect", "scan", "verify", "saving"],
   render: ["picker", "render", "validate"],
@@ -46,18 +49,22 @@ const title = (q: Task) =>
         ? t("notSaved")
         : q.state === "done"
           ? t(
-              q.kind === "open"
-                ? "ready"
-                : q.kind === "render"
-                  ? "renderDone"
-                  : "finished",
+              q.kind === "download"
+                ? "downloadDone"
+                : q.kind === "open"
+                  ? "ready"
+                  : q.kind === "render"
+                    ? "renderDone"
+                    : "finished",
             )
           : t(
-              q.kind === "open"
-                ? "opening"
-                : q.kind === "render"
-                  ? "renderTitle"
-                  : "start",
+              q.kind === "download"
+                ? "download"
+                : q.kind === "open"
+                  ? "opening"
+                  : q.kind === "render"
+                    ? "renderTitle"
+                    : "start",
             );
 function Progress({ q }: { q: Task }) {
   const i = index(q),
@@ -97,6 +104,11 @@ function Progress({ q }: { q: Task }) {
         <section>
           <strong>{title(q)}</strong>
           <small>{q.name}</small>
+          {q.preset && (
+            <small>
+              {t("choosePreset")} · {presetLabel(q.preset)}
+            </small>
+          )}
         </section>
       </div>
       {run && (
@@ -183,12 +195,22 @@ export function TaskPanel({
   job,
   choose,
   review,
+  restartEdit,
 }: {
   tasks: TaskController;
   job: string;
   choose: () => void;
   review: () => void;
+  restartEdit?: Command;
 }) {
+  const retry =
+    tasks.task?.kind === "edit"
+      ? tasks.task.job === job
+        ? restartEdit
+        : undefined
+      : tasks.retry
+        ? { run: tasks.retry, disabled: false }
+        : undefined;
   const q = tasks.task,
     active = q?.state === "running",
     Icon = active
@@ -300,12 +322,15 @@ export function TaskPanel({
                       {t("goEdit")}
                     </a>
                   )}
-                {(q.state === "failed" || q.state === "cancelled") &&
-                  tasks.retry && (
-                    <button className="primary" onClick={tasks.retry}>
-                      {t("retry")}
-                    </button>
-                  )}
+                {(q.state === "failed" || q.state === "cancelled") && retry && (
+                  <button
+                    className="primary"
+                    disabled={retry.disabled}
+                    onClick={retry.run}
+                  >
+                    {t("retry")}
+                  </button>
+                )}
               </>
             )}
           </div>

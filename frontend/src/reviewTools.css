@@ -1,0 +1,98 @@
+.heading .listen-all,
+.heading .listen-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--blue);
+  background: var(--tint);
+  border-radius: 7px;
+  padding: 0 10px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 550;
+  min-height: 31px;
+}
+.heading .listen-controls {
+  padding: 1px 4px 1px 9px;
+  gap: 0;
+  font-variant-numeric: tabular-nums;
+}
+.listen-controls span {
+  margin-right: 4px;
+}
+.heading .listen-controls button {
+  padding: 0 5px;
+  min-height: 26px;
+  color: inherit;
+}
+.heading .listen-controls button:not(:disabled):hover,
+.heading .listen-all:hover {
+  background: var(--line);
+}
+.heading .listen-controls svg,
+.heading .listen-all svg {
+  width: 15px;
+  height: 15px;
+}
+.heading .listen-controls .listen-toggle {
+  background: var(--blue);
+  color: var(--paper);
+}
+.markerLane button[data-protected="true"] {
+  gap: 2px;
+  padding-inline: 3px;
+}
+.markerLane svg.lucide.marker-lock {
+  width: 10px;
+  height: 10px;
+  stroke-width: 2.7;
+  flex: none;
+}
+.subhead button.pin {
+  border-radius: 6px;
+  color: var(--muted);
+  flex: none;
+}
+.subhead button.pin[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--blue);
+}
+.subhead button.pin svg {
+  height: 15px;
+  width: 15px;
+}
+.item .item-lock {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  margin-left: 4px;
+  stroke-width: 2.25;
+  color: var(--blue);
+}
+.subhead h3 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.subhead small {
+  white-space: nowrap;
+}
+.heading:has(.listen-controls) .count {
+  display: none;
+}
+@media (max-width: 1170px) {
+  .heading:has(.listen-controls) {
+    gap: 3px;
+    padding-inline: 10px;
+  }
+  .heading:has(.listen-controls) h2 {
+    font-size: 15px;
+  }
+  .heading .listen-controls button {
+    padding: 0 3px;
+  }
+  .heading:has(.listen-all) .count {
+    display: none;
+  }
+}

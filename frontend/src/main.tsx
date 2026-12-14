@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Sparkles,
+  LockKeyhole,
+  LockKeyholeOpen,
   Rewind,
   FastForward,
   Headphones,
@@ -24,6 +26,7 @@ import {
   Undo2,
 } from "lucide-react";
 import {
+  isLocked,
   clamp,
   compose,
   pad,
@@ -44,15 +47,20 @@ import {
   type Range,
 } from "./editing.ts";
 import { playbackSpans, setPlaybackSpeed, spliceAudio } from "./playback.ts";
-import { speechIndex, listeningCues, longSpeechSeconds } from "./listening.ts";
+import { SettingsProvider, useTiming } from "./settings";
+import { playlist } from "./audition";
+import { PlaylistControls } from "./PlaylistControls";
+import { speechIndex, listeningCues } from "./listening.ts";
 import { SelectionDialog } from "./SelectionDialog";
 import { Timeline } from "./Timeline.tsx";
 import { Review } from "./Review";
 import "./style.css";
 import "./toolbar.css";
+import "./reviewTools.css";
 import { useTranslation } from "react-i18next";
 import { txt as t, errorText } from "./i18n";
 import { keys } from "./platform";
+import { AutoEditDialog } from "./AutoEditDialog";
 import { Toolbar } from "./Toolbar";
 import { useTasks, type TaskController } from "./useTasks";
 import { useProject } from "./useProject";
@@ -202,9 +210,15 @@ function Editor({
   const [error, setError] = useState(data.disk.error || "");
   const project = useProject(job, data, setError);
   const { rev, queue, failure, persist } = project;
-  const reviewing = tasks.busy && tasks.task?.kind !== "render";
+  const reviewing =
+    tasks.busy &&
+    tasks.task?.kind !== "render" &&
+    tasks.task?.kind !== "download";
   const busy = tasks.busy;
   const [showReview, setShowReview] = useState(false);
+  const [confirmation, setConfirmation] = useState<"start" | "review" | null>(
+    null,
+  );
   const [sidebar, setSidebar] = useState(true);
   const [fit, setFit] = useState(0);
   const [banner, setBanner] = useState(notice);
@@ -216,13 +230,23 @@ function Editor({
   const [loading, setLoading] = useState(false);
   const undo = useRef<Cut[][]>([]),
     redo = useRef<Cut[][]>([]);
-  const isLong = useMemo(() => speechIndex(rows, wave, fps), [rows, wave, fps]);
+  const { priority: longSpeechSeconds, audition } = useTiming();
+  const isLong = useMemo(
+    () => speechIndex(rows, wave, fps, longSpeechSeconds),
+    [rows, wave, fps, longSpeechSeconds],
+  );
   // Presentation only. Never persist suggested listening flags in the edit plan.
   const cues = useMemo(() => listeningCues(cuts, isLong), [cuts, isLong]);
   const seq = useMemo(
     () => compose(cues, frames, plan.boundaries),
     [cues, frames, plan.boundaries],
   );
+  const list = useMemo(
+    () => playlist(seq, cues, fps, audition),
+    [seq, cues, fps, audition],
+  );
+  const [slot, setSlot] = useState<number | null>(null);
+  const resume = useRef(0);
   const native =
     !!data.rendered && signature(data.rendered) === signature(cuts);
   const selected = cuts[active],
@@ -279,6 +303,8 @@ function Editor({
     return () => observer.disconnect();
   }, [active, filter]);
   function halt() {
+    setSlot(null);
+    resume.current = 0;
     rate.current = 0;
     setSpeed(1);
     id.current++;
@@ -337,10 +363,10 @@ function Editor({
     scrollToItem();
   }, [active]);
   useEffect(() => {
-    if (!running || mode !== "成片") return;
+    if (!running || slot !== null || mode !== "成片") return;
     const i = upcoming(seq.points, visible, frame);
     if (i >= 0 && i !== active) setActive(i);
-  }, [running, mode, frame, seq, visible, active]);
+  }, [running, mode, frame, seq, visible, active, slot]);
   useEffect(
     () => () => {
       halt();
@@ -349,6 +375,18 @@ function Editor({
     [],
   );
   function shuttle(dir: -1 | 1) {
+    if (slot !== null && dir === 1) {
+      if (!running) {
+        void start("成片", 1, resume.current);
+        return;
+      }
+      const next = nextRate(rate.current, 1);
+      rate.current = next;
+      setSpeed(next);
+      setPlaybackSpeed(video.current!, next);
+      if (audio.current) setPlaybackSpeed(audio.current, next);
+      return;
+    }
     const requested = nextRate(mode === "成片" ? rate.current : 0, dir);
     if (rate.current === requested && mode === "成片") return;
     if (dir === 1 && rate.current > 0 && mode === "成片" && running) {
@@ -405,7 +443,38 @@ function Editor({
     }
     requestAnimationFrame(reverse);
   }
-  async function start(kind: Mode = "成片", requested?: number) {
+  useEffect(() => {
+    if (filter === "建议试听" && !listen) setFilter("全部");
+  }, [filter, listen]);
+  function auditionAll(offset = 0) {
+    if (!list.total || offset < 0 || offset >= list.total) return;
+    setSidebar(true);
+    setFilter("建议试听");
+    setRange(null);
+    void start("成片", 1, offset);
+  }
+  function toggleAuditions() {
+    if (slot === null) return auditionAll();
+    if (!running && !loading) return auditionAll(resume.current);
+    const at = Math.min(
+      list.total - 1,
+      Math.floor((audio.current?.currentTime ?? resume.current / fps) * fps),
+    );
+    halt();
+    resume.current = at;
+    setSlot(list.at(at)?.slot ?? slot);
+  }
+  function stopAuditions() {
+    seek(seq.points[active] ?? cursor.current, false, false);
+  }
+  async function start(
+    kind: Mode = "成片",
+    requested?: number,
+    playlistOffset?: number,
+  ) {
+    if (slot !== null && kind === "成片" && requested === undefined)
+      return toggleAuditions();
+    const continuous = playlistOffset !== undefined;
     if (
       requested === undefined &&
       (rate.current !== 0 || running || loading) &&
@@ -435,26 +504,45 @@ function Editor({
           )
         : seq;
     const rawPreview = local && !isCut;
-    const first = rawPreview
-      ? kind === "选区"
-        ? a
-        : Math.max(0, a - 3 * fps)
-      : isCut
-        ? Math.max(0, timeline.points[active] - 3 * fps)
-        : cursor.current >= seq.total - 1
-          ? 0
-          : cursor.current;
-    const last = rawPreview
-      ? kind === "选区"
-        ? b
-        : Math.min(frames, b + 3 * fps)
-      : isCut
-        ? Math.min(timeline.total, timeline.points[active] + 3 * fps)
-        : timeline.total;
-    const splice = isCut || (!local && !native && cuts.some((c) => c.enabled));
-    const map = (f: number) => (splice ? timeline.source(f) : f);
-    const firstOut = local ? seq.output(map(first)) : first;
-    locate(firstOut, local ? url + "video" : mainSrc, map(first));
+    const first = continuous
+      ? playlistOffset
+      : rawPreview
+        ? kind === "选区"
+          ? a
+          : Math.max(0, a - Math.round(audition * fps))
+        : isCut
+          ? Math.max(0, timeline.points[active] - Math.round(audition * fps))
+          : cursor.current >= seq.total - 1
+            ? 0
+            : cursor.current;
+    const last = continuous
+      ? list.total
+      : rawPreview
+        ? kind === "选区"
+          ? b
+          : Math.min(frames, b + Math.round(audition * fps))
+        : isCut
+          ? Math.min(
+              timeline.total,
+              timeline.points[active] + Math.round(audition * fps),
+            )
+          : timeline.total;
+    const splice =
+      continuous || isCut || (!local && !native && cuts.some((c) => c.enabled));
+    const map = (f: number) =>
+      continuous
+        ? (list.at(f)?.raw ?? frames)
+        : splice
+          ? timeline.source(f)
+          : f;
+    if (continuous) {
+      const current = list.at(first)!;
+      setSlot(current.slot);
+      setActive(current.index);
+      resume.current = first;
+    }
+    const firstOut = local || continuous ? seq.output(map(first)) : first;
+    locate(firstOut, local || continuous ? url + "video" : mainSrc, map(first));
     setMode(kind);
     let track: HTMLAudioElement | null = null;
     try {
@@ -469,7 +557,9 @@ function Editor({
         if (token !== id.current) return;
         // Reuse the complete cut track across seeks. A local audition is bounded
         // so its audio stops precisely even if the animation loop is throttled.
-        const spans = playbackSpans(timeline, isCut ? first : 0, last);
+        const spans = continuous
+          ? list.spans
+          : playbackSpans(timeline, isCut ? first : 0, last);
         const key = JSON.stringify(spans);
         if (audioCache.current?.key !== key) {
           const blob = spliceAudio(recording, fps, spans);
@@ -489,6 +579,13 @@ function Editor({
       setRunning(true);
       const finish = () => {
         if (id.current !== token) return;
+        if (continuous) {
+          const final = list.clips.at(-1)!.index;
+          setActive(final);
+          seek(seq.points[final], false, false);
+          setBanner(t("finishListening", { count: list.clips.length }));
+          return;
+        }
         seek(local ? seq.points[active] : seq.total - 1, false, !local);
       };
       if (track) track.onended = finish;
@@ -498,12 +595,18 @@ function Editor({
         const point =
           (isCut ? first : 0) +
           Math.floor((track ?? v).currentTime * fps + 0.001);
-        const raw = splice ? map(point) : point;
         if (point >= last || (track ?? v).ended) return finish();
+        const step = continuous ? list.at(point) : null;
+        if (step) {
+          setSlot(step.slot);
+          setActive(step.index);
+          resume.current = point;
+        }
+        const raw = step?.raw ?? (splice ? map(point) : point);
         if (splice && !v.seeking && Math.abs(v.currentTime * fps - raw) > 1.8)
           v.currentTime = raw / fps;
         cursor.current = clamp(
-          local ? seq.output(raw) : point,
+          local || continuous ? seq.output(raw) : point,
           0,
           seq.total - 1,
         );
@@ -553,6 +656,7 @@ function Editor({
     const created = edits.map((e) => ({
       ...e,
       editId: crypto.randomUUID(),
+      locked: true,
       created: stamp,
       enabled: true,
       review: false,
@@ -610,6 +714,17 @@ function Editor({
   }
   async function submitRange(types: string[]) {
     if (!range) return;
+    const bounds = originalRange(seq, range);
+    if (
+      cuts.some(
+        (c) =>
+          isLocked(c) &&
+          !c.enabled &&
+          c.start < bounds.end &&
+          bounds.start < c.end,
+      )
+    )
+      throw Error(t("protectedSelection"));
     setProcessing(true);
     try {
       await queue.current;
@@ -628,7 +743,7 @@ function Editor({
     }
   }
   function adjust(side: "start" | "end", delta: number) {
-    const c = { ...selected };
+    const c = { ...selected, locked: true };
     c[side] += delta;
     if (
       c.start < (cuts[active - 1]?.end ?? 0) ||
@@ -647,7 +762,7 @@ function Editor({
       return;
     }
     const next = cuts.slice();
-    next[active] = { ...selected, enabled, review: false };
+    next[active] = { ...selected, enabled, review: false, locked: true };
     if (filter === "待复核") {
       const i = next.findIndex((c) => c.review);
       if (i >= 0) {
@@ -656,6 +771,14 @@ function Editor({
       } else setFilter("全部");
     }
     commit(next);
+  }
+  function toggleLock() {
+    if (!selected || reviewing) return;
+    const next = cuts.slice(),
+      locked = !isLocked(selected);
+    next[active] = { ...selected, locked };
+    commit(next);
+    setBanner(t(locked ? "protectedHint" : "unlockedHint"));
   }
   function history(back: boolean) {
     if (reviewing) return;
@@ -715,6 +838,7 @@ function Editor({
         )
       ) {
         if (e.code === "Escape") {
+          if (slot !== null) stopAuditions();
           setRange(null);
           return;
         }
@@ -771,7 +895,21 @@ function Editor({
     halt();
     setShowReview(true);
   };
+  const editDisabled =
+    busy ||
+    processing ||
+    project.saving ||
+    failure.current ||
+    !!project.disk.error;
+  function requestEdit(from: "start" | "review") {
+    if (editDisabled) return;
+    halt();
+    tasks.show(false);
+    setShowReview(false);
+    setConfirmation(from);
+  }
   const commands = {
+    start: { run: () => requestEdit("start"), disabled: editDisabled },
     refresh: { run: () => refresh("") },
     undo: {
       run: () => history(true),
@@ -805,6 +943,7 @@ function Editor({
       },
       disabled: !range || busy,
     },
+    continuous: { run: toggleAuditions, disabled: !listen || busy },
     listen: {
       run: () => {
         const i = cues.findIndex((c) => c.listen);
@@ -824,26 +963,40 @@ function Editor({
         pause={halt}
         duration={seq.total}
       />
+      {confirmation && (
+        <AutoEditDialog
+          projectName={plan.name}
+          disk={project.disk}
+          auto={project.auto}
+          disabled={editDisabled}
+          cancel={() => {
+            setConfirmation(null);
+            setShowReview(confirmation === "review");
+          }}
+          confirm={async (preset, settingsRevision) => {
+            const revision = await project.ready();
+            setConfirmation(null);
+            await tasks.submit(url + "review", {
+              revision,
+              autosave: project.auto,
+              confirmed: true,
+              preset,
+              settingsRevision,
+            });
+          }}
+        />
+      )}
       {showReview && (
         <Review
           job={job}
           revision={rev.current}
           fps={fps}
           isLong={isLong}
-          disabled={
-            processing || tasks.busy || project.saving || failure.current
-          }
+          disabled={editDisabled}
           refresh={refresh}
           onClose={() => setShowReview(false)}
           autosave={project.auto}
-          startReview={async () => {
-            const revision = await project.ready();
-            setShowReview(false);
-            await tasks.submit(url + "review", {
-              revision,
-              autosave: project.auto,
-            });
-          }}
+          startReview={() => requestEdit("review")}
           seekSource={(n) => seek(seq.output(n))}
         />
       )}
@@ -899,7 +1052,13 @@ function Editor({
               onClick={() => start()}
               onError={() => setError("无法加载预览视频，请检查素材。")}
             />
-            {mode !== "成片" && <b>{t(mode)}</b>}
+            {slot !== null ? (
+              <b>
+                {t("continuous")} · {slot + 1} / {list.clips.length}
+              </b>
+            ) : (
+              mode !== "成片" && <b>{t(mode)}</b>
+            )}
           </div>
           <div className="transport">
             <span className="timer" aria-label={t("成片时间")}>
@@ -1005,6 +1164,15 @@ function Editor({
               {cuts.length} {t("项")}
             </span>
             <div className="grow" />
+            <PlaylistControls
+              position={slot}
+              count={listen}
+              seconds={audition}
+              playing={running || loading}
+              toggle={toggleAuditions}
+              move={(d) => auditionAll(list.clips[slot! + d].offset)}
+              stop={stopAuditions}
+            />
             <button
               title={t("恢复初始剪辑")}
               aria-label={t("恢复初始剪辑")}
@@ -1025,6 +1193,7 @@ function Editor({
                 key={f}
                 className={filter === f ? "chosen" : ""}
                 onClick={() => {
+                  if (slot !== null) halt();
                   setFilter(f);
                   const next = upcoming(
                     seq.points,
@@ -1081,6 +1250,12 @@ function Editor({
                 </span>
                 <span>
                   {t(c.kind.replace("疑似", ""))}
+                  {isLocked(c) && (
+                    <LockKeyhole
+                      className="item-lock"
+                      aria-label={t("protectedHint")}
+                    />
+                  )}
                   {c.listen && !c.longSpeech && (
                     <Headphones
                       className="listenDot"
@@ -1131,6 +1306,16 @@ function Editor({
                         : t("已保留")}
                 </small>
                 <div className="grow" />
+                <button
+                  className="pin"
+                  onClick={toggleLock}
+                  disabled={reviewing}
+                  aria-pressed={isLocked(selected)}
+                  title={t(isLocked(selected) ? "unprotect" : "protect")}
+                  aria-label={t(isLocked(selected) ? "unprotect" : "protect")}
+                >
+                  {isLocked(selected) ? <LockKeyhole /> : <LockKeyholeOpen />}
+                </button>
                 <button
                   disabled={!active}
                   aria-label={t("上一处")}
@@ -1292,4 +1477,8 @@ function Editor({
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <SettingsProvider>
+    <App />
+  </SettingsProvider>,
+);

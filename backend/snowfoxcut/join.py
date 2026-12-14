@@ -10,6 +10,7 @@ from . import paragraph
 from .detect import normalize
 from .library import save
 from .media import HZ, pcm, spans, transcribe
+from .protection import locked
 from .render import kept
 
 # MLX shares its model within the server process.
@@ -19,7 +20,7 @@ SPEECH = {"重录", "重复", "重复表达", "旁人说话", "整段重录", "�
 
 
 def needs_check(c, wave, fps, late):
-    if not c["enabled"] or c.get("editId"):
+    if not c["enabled"] or locked(c):
         return False
     a, b = c["start"], c["end"]
     if (a, b) in late or c["kind"].removeprefix("疑似") in SPEECH:

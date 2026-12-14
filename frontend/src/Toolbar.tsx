@@ -1,3 +1,4 @@
+import { SettingsDialog } from "./SettingsDialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -54,7 +55,7 @@ export function Toolbar({
     setRecent(false);
     setDialog(name);
   };
-  const start = async (action: string, body: object = {}) => {
+  const start = async (action: "render" | "reload", body: object = {}) => {
     if (!p) return;
     pause();
     close();
@@ -128,10 +129,6 @@ export function Toolbar({
           modal("render");
         },
         disabled: busy || pending > 0,
-      },
-      start: {
-        run: () => void start("review"),
-        disabled: busy || !!disk.error,
       },
     });
   useEffect(() => {
@@ -248,10 +245,12 @@ export function Toolbar({
             job={job}
             choose={() => pick()}
             review={() => commands.history?.run()}
+            restartEdit={actions.start}
           />
           {p && !(tasks.busy && tasks.task?.kind === "edit") && (
             <button
               className="primary cc-start"
+              aria-haspopup="dialog"
               title={
                 t("taskTip") +
                 " " +
@@ -278,8 +277,11 @@ export function Toolbar({
           </button>
         </div>
       )}
+      {settings && (
+        <SettingsDialog name={dialog} close={close} job={job} tasks={tasks} />
+      )}
       <Dialog.Root
-        open={!!dialog}
+        open={!!dialog && !settings}
         onOpenChange={(v) => {
           if (!v) close();
         }}
@@ -372,7 +374,7 @@ export function Toolbar({
                     </kbd>
                   </div>
                 ))}
-              {settings && <p>{t("settingHint")}</p>}
+
               {dialog === "backup" &&
                 disk &&
                 (disk.linked ? (

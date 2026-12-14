@@ -1,26 +1,17 @@
 """Conservative speech pacing. Durations are total pauses, not per-side padding."""
 
-import json
 import math
 import re
 from difflib import SequenceMatcher
-from pathlib import Path
 
 import numpy as np
 
+from . import settings
 from .media import spans
 
 
 def defaults():
-    values = json.loads(Path(__file__).with_suffix(".json").read_text())
-    for k in ("clause", "sentence", "leading", "trailing"):
-        n = values[k]
-        if type(n) not in (int, float) or not (0.1 <= n <= 3.0) or round(n, 1) != n:
-            raise ValueError(f"{k} 请使用 0.1 至 3.0 之间的一位小数")
-    for key in ("retake_extra_frames", "retake_tight_extra_frames"):
-        if type(values[key]) is not int or not 0 <= values[key] <= 15:
-            raise ValueError(f"{key} 请使用 0 到 15 的整数帧数")
-    return values
+    return settings.values()
 
 
 def classify(before, after):
@@ -160,6 +151,7 @@ def has_restart(segment, left, right):
     def words(rows):
         return re.sub(r"[\W_]+", "", "".join(row[2] for row in rows)).casefold()
 
+    minimum = defaults()["restart"]
     for q, w in segment["quiet"]:
         if w - q < 0.14 or q < left or not q - 0.04 <= right <= w + 0.04:
             continue
@@ -177,7 +169,7 @@ def has_restart(segment, left, right):
                 continue
             # Short abandoned openings can be rephrased after a clear stop.
             if (
-                w - q >= 1.5
+                w - q >= minimum
                 and 3 <= len(x) <= 9
                 and x[0] == y[0]
                 and x[0] in "那好这"

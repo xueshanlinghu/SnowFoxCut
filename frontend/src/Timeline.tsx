@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AudioLines,
+  LockKeyhole,
   Film,
   Maximize2,
   Minus,
@@ -198,6 +199,7 @@ function layoutMarkers(
         tr(m.kind) +
         " · " +
         tr(m.state) +
+        (m.locked ? " · " + tr("protectedHint") : "") +
         (m.longSpeech
           ? tr(" · 重点试听 · 含较长讲解")
           : m.listen
@@ -210,28 +212,31 @@ function layoutMarkers(
       kind: "接缝",
       listen: false,
       manual: false,
+      locked: false,
       longSpeech: false,
       state: "接缝",
       label: linked ? tr("Camtasia 已有切点") : tr("原录素材接缝"),
     })),
   ].sort((a, b) => a.point - b.point);
-  const occupied = [-40, -40];
+  const spacing = items.some((m) => m.locked) ? 39 : 28;
+  const occupied = [-spacing, -spacing];
   const result = items
     .map((m) => ({ ...m, at: (m.point * width) / seq.total - scroll }))
     .filter((m) => m.at >= -1 && m.at <= viewport + 1)
     .map((m) => {
-      const raw = clamp(m.at, 13, viewport - 13);
-      const row = occupied[0] + 28 <= raw || occupied[0] < occupied[1] ? 0 : 1;
-      const x = Math.max(raw, occupied[row] + 28);
+      const raw = clamp(m.at, spacing / 2, viewport - spacing / 2);
+      const row =
+        occupied[0] + spacing <= raw || occupied[0] < occupied[1] ? 0 : 1;
+      const x = Math.max(raw, occupied[row] + spacing);
       occupied[row] = x;
       return { ...m, x, row };
     });
   // Pack close neighbours from both sides so late markers stay selectable.
-  const limit = [viewport - 13, viewport - 13];
+  const limit = [viewport - spacing / 2, viewport - spacing / 2];
   for (let i = result.length - 1; i >= 0; i--) {
     const m = result[i];
-    m.x = Math.max(13, Math.min(m.x, limit[m.row]));
-    limit[m.row] = m.x - 28;
+    m.x = Math.max(spacing / 2, Math.min(m.x, limit[m.row]));
+    limit[m.row] = m.x - spacing;
   }
   return result;
 }
@@ -643,6 +648,7 @@ export function Timeline(p: Props) {
                 data-state={m.state}
                 data-listen={m.listen || undefined}
                 data-manual={m.manual || undefined}
+                data-protected={m.locked || undefined}
                 data-priority={m.longSpeech || undefined}
                 aria-pressed={m.index === p.active}
                 title={m.label}
@@ -652,6 +658,9 @@ export function Timeline(p: Props) {
                   m.index < 0 ? p.seek(m.point) : p.select(m.index)
                 }
               >
+                {m.locked && (
+                  <LockKeyhole className="marker-lock" aria-hidden="true" />
+                )}
                 {m.index < 0
                   ? p.linked
                     ? tr("原")

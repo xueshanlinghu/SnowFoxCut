@@ -81,6 +81,7 @@ const menus: Record<string, ([string, LucideIcon] | null)[]> = {
     ["range", AudioLines],
     null,
     ["listen", Headphones],
+    ["continuous", Play],
     ["history", History],
   ],
   view: [

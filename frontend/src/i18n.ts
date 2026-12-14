@@ -1,5 +1,6 @@
 import { preferenceKey } from "./preferences";
 import i18n from "i18next";
+import { settingsStrings } from "./settingsStrings";
 import { initReactI18next } from "react-i18next";
 import { labels } from "./menuStrings";
 import { platform } from "./platform";
@@ -54,10 +55,6 @@ const other: Record<string, string[]> = {
   languageDesc: [
     "切换后立即生效。浏览器会记住你的选择，工程名、录屏和转写原文保持不变。",
     "Changes apply immediately in this browser. Project names, recordings and transcripts stay unchanged.",
-  ],
-  settingHint: [
-    "此设置已预留，后续版本开放。",
-    "This setting is planned for a later release.",
   ],
   localProject: ["打开本地工程", "Open local project"],
   noProject: [
@@ -138,7 +135,7 @@ const other: Record<string, string[]> = {
   goEdit: ["查看工程", "View project"],
   languageToggle: ["显示语言", "Language"],
 };
-const dict = { ...labels, ...other, ...summaries };
+const dict = { ...labels, ...other, ...summaries, ...settingsStrings };
 const resources = Object.fromEntries(
   ["zh-CN", "en"].map((l, i) => [
     l,

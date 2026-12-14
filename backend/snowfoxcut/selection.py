@@ -10,6 +10,7 @@ from . import join
 from .library import save
 from .media import HZ, envelope, pcm, spans, transcribe
 from .pacing import has_restart
+from .protection import locked
 from .render import kept
 from .review import cli_call, load, redact, snap
 
@@ -258,9 +259,7 @@ def resolve(plan, packet, result, db):
                     continue
         if any(c["start"] < r and l < c["end"] for c in edits):
             continue
-        if any(
-            c.get("editId") and c["start"] < r and l < c["end"] for c in plan["cuts"]
-        ):
+        if any(locked(c) and c["start"] < r and l < c["end"] for c in plan["cuts"]):
             continue
         edits.append(
             {
@@ -272,7 +271,14 @@ def resolve(plan, packet, result, db):
                 "after": str(item["after"])[:240],
             }
         )
-    return group_sounds(edits, packet)
+    return [
+        e
+        for e in group_sounds(edits, packet)
+        if not any(
+            locked(c) and c["start"] < e["end"] and e["start"] < c["end"]
+            for c in plan["cuts"]
+        )
+    ]
 
 
 def analyze(folder, plan, data, call=cli_call):

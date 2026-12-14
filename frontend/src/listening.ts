@@ -3,7 +3,12 @@ import type { Cut, Row } from "./model.ts";
 // Require sustained sound inside transcript rows. Whisper timing can stretch
 // over an entire silent wait, and consecutive ASR windows can overlap.
 export const longSpeechSeconds = 8;
-export function speechIndex(rows: Row[], wave: number[], fps: number) {
+export function speechIndex(
+  rows: Row[],
+  wave: number[],
+  fps: number,
+  threshold = longSpeechSeconds,
+) {
   const prefix = new Uint32Array(wave.length + 1);
   for (const row of rows) {
     if (!/[\p{L}\p{N}]/u.test(row.text)) continue;
@@ -16,13 +21,9 @@ export function speechIndex(rows: Row[], wave: number[], fps: number) {
   const at = (frame: number) =>
     prefix[Math.min(wave.length, Math.max(0, Math.round((frame * 100) / fps)))];
   return (cut: Cut) => {
-    if (
-      !cut.enabled ||
-      cut.review ||
-      cut.end - cut.start < fps * longSpeechSeconds
-    )
+    if (!cut.enabled || cut.review || cut.end - cut.start < fps * threshold)
       return false;
-    return at(cut.end) - at(cut.start) >= 100 * longSpeechSeconds;
+    return at(cut.end) - at(cut.start) >= 100 * threshold;
   };
 }
 export function listeningCues(cuts: Cut[], isLong: (c: Cut) => boolean) {

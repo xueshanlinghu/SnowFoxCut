@@ -1,4 +1,4 @@
-import type { Cut, Sequence } from "./model.ts";
+import { isLocked, type Cut, type Sequence } from "./model.ts";
 export type Range = { start: number; end: number };
 export const rates = [1, 1.5, 2, 3, 4];
 export function nextRate(previous: number, direction: -1 | 1) {
@@ -48,6 +48,7 @@ export function insertEdits(cuts: Cut[], items: Cut[]) {
     const covered = touching.filter(
       (c) => c.start < item.end && c.end > item.start,
     );
+    if (covered.some(isLocked)) throw Error("protectConflict");
     const group = { ...item, covered };
     for (const old of covered)
       if (old.enabled) {

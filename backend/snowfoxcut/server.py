@@ -11,9 +11,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import PACKAGE_DIR, __version__, cam, operations
+from . import (
+    PACKAGE_DIR,
+    __version__,
+    cam,
+    codex,
+    environment,
+    operations,
+    settings,
+    usage,
+)
 from .filmstrip import strip
 from .library import LOCAL, save
+from .protection import ensure_preserved, load_plan
 from .render import kept
 from .selection import TYPES, analyze
 from .tasks import Worker
@@ -70,6 +80,10 @@ def validated_cuts(items, frames, depth=0):
                 c[key] = item[key]
         if not c.get("kind"):
             raise ValueError("剪口类型缺失")
+        if "locked" in item:
+            if type(item["locked"]) is not bool:
+                raise ValueError("锁定状态无效")
+            c["locked"] = item["locked"]
         for key in ("listen", "blocked", "added"):
             if key in item:
                 c[key] = bool(item[key])
@@ -125,6 +139,7 @@ def get_review(job, folder):
 def accept_review(folder, plan, result):
     if result["state"] != "ready" or result["revision"] != plan["revision"]:
         raise ValueError("建议已过期，请刷新")
+    ensure_preserved(plan["cuts"], result["cuts"])
     archive = folder / "reviews" / result["run"]
     save(
         archive / "restore.json",
@@ -140,6 +155,8 @@ def accept_review(folder, plan, result):
     list(kept(plan))
     plan["revision"] += 1
     plan["reviewRun"] = result["run"]
+    if "detection" in result:
+        plan["detection"] = result["detection"]
     if plan.get("linked"):
         plan["analyzed"] = True
     save(folder / "reviews" / result["run"] / "accepted.json", plan)
@@ -170,14 +187,18 @@ def restore_review(folder, plan, run):
     return snapshot["previous"]
 
 
-def automatic(job, folder, plan, task, auto):
-    result = operations.review_timeline(folder, plan, task, auto)
+def automatic(job, folder, plan, task, auto, config=None):
+    config = config if config is not None else settings.read()
+    task.report("inspect", preset=config["active"])
+    with settings.using(config):
+        result = operations.review_timeline(folder, plan, task, auto)
     with lock:
         # A second tab may have saved an edit while the agent was running.
         current = operations.check_revision(folder, plan)
         task.commit()
         applied = accept_review(folder, current, result)
         applied["automatic"] = True
+        applied["preset"] = config["active"]
         save(folder / "last-review.json", applied)
         reviews[job] = applied
         disk = operations.disk_state(folder, current, auto)
@@ -255,6 +276,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_file(
                     STATIC / ("index.html" if path == "/" else path[1:])
                 )
+            if path == "/settings":
+                return self.reply(
+                    {
+                        "config": settings.read(),
+                        "presets": settings.PRESETS,
+                        "limits": settings.LIMITS,
+                        "efforts": settings.EFFORTS,
+                    }
+                )
+            if path == "/environment":
+                return self.reply(environment.inspect())
             if path == "/version":
                 return self.reply({"version": __version__})
             if path == "/jobs":
@@ -271,6 +303,16 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/task":
                 return self.reply(worker.get())
+        elif path == "/settings":
+            return self.reply(settings.update(read_request(self, 65536)))
+        elif path == "/agent-test":
+            data = read_request(self, 2048)
+            if worker.get()["state"] == "running":
+                raise ValueError("已有任务正在运行")
+            return self.reply({"usage": codex.test(data)})
+        elif path == "/model-download":
+            read_request(self, 256)
+            return self.reply(worker.submit("download", None, environment.download))
         elif path == "/open":
             data = read_request(self, 4096)
             return self.reply(
@@ -286,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             worker.cancel(read_request(self, 4096)["id"])
             return self.reply(worker.get())
         m = re.fullmatch(
-            r"/([a-f0-9]{16})/(data|video|audio|strip|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered)",
+            r"/([a-f0-9]{16})/(data|video|audio|strip|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
             path,
         )
         if not m:
@@ -296,6 +338,8 @@ class Handler(BaseHTTPRequestHandler):
         if not (folder / "edit.json").is_file():
             return self.send_error(404)
         if not post:
+            if action == "usage":
+                return self.reply(usage.totals(folder))
             if action == "review":
                 return self.reply(get_review(job, folder))
             if action == "strip":
@@ -334,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "rendered":
                 return self.serve_file(Path(load(folder / "last-render.json")["path"]))
             if action == "data":
-                plan = load(folder / "edit.json")
+                plan = load_plan(folder)
                 return self.reply(
                     {
                         "plan": public(plan),
@@ -353,12 +397,13 @@ class Handler(BaseHTTPRequestHandler):
             data = read_request(self, 8192)
             if worker.get()["state"] == "running":
                 raise ValueError("已有任务正在运行")
-            plan = load(folder / "edit.json")
+            plan = load_plan(folder)
             if data["revision"] != plan["revision"]:
                 raise ValueError("工程已更新，请刷新后重选。")
             if plan.get("linked"):
                 cam.guard(folder, plan)
-            result = analyze(folder, plan, data)
+            with settings.using(settings.read()):
+                result = analyze(folder, plan, data)
             if load(folder / "edit.json")["revision"] != plan["revision"]:
                 raise ValueError("复核期间工程有更改，未自动剪切。")
             return self.reply(result)
@@ -403,10 +448,11 @@ class Handler(BaseHTTPRequestHandler):
                         )
                     )
                 if action == "review":
+                    config = settings.confirmed_review(data)
                     state = worker.submit(
                         "edit",
                         job,
-                        lambda task: automatic(job, folder, plan, task, auto),
+                        lambda task: automatic(job, folder, plan, task, auto, config),
                     )
                     return self.reply(state)
                 if action == "save":
@@ -447,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         reviews[job] = accept_review(folder, plan, state)
                         save(folder / "last-review.json", reviews[job])
-                    plan = load(folder / "edit.json")
+                    plan = load_plan(folder)
                 disk = operations.disk_state(folder, plan, auto or action == "write")
                 return self.reply({"revision": plan["revision"], "disk": disk})
         self.send_error(404)

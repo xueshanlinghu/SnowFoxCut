@@ -4,22 +4,17 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
-import shutil
-import subprocess
-import tempfile
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 
-from . import PROJECT_ROOT, join, paragraph, restarts
+from . import PROJECT_ROOT, codex, join, paragraph, restarts, settings
 from .library import save
 from .media import spans
 from .pacing import has_restart
+from .protection import ensure_preserved, locked
 from .render import kept
-from .tasks import run_agent
 
 SKILL = PROJECT_ROOT / ".agents" / "skills" / "snowfoxcut-review" / "SKILL.md"
 SCHEMA = SKILL.with_name("review.schema.json")
@@ -50,6 +45,7 @@ def packet(plan, rows, wave, stage):
         candidates.append(
             {
                 "id": i + 1,
+                "locked": locked(c),
                 **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
                 "quietFraction": round(float(np.mean(section < -38)), 3)
                 if len(section)
@@ -84,44 +80,6 @@ def packet(plan, rows, wave, stage):
 
 
 def cli_call(data, directory, *, task=None):
-    exe = shutil.which("codex") or str(Path.home() / ".local/bin/codex")
-    if not Path(exe).is_file():
-        raise ValueError("未找到剪辑 Agent，请检查本机安装。")
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k
-        in (
-            "HOME",
-            "USER",
-            "LOGNAME",
-            "PATH",
-            "LANG",
-            "LC_ALL",
-            "TMPDIR",
-            "CODEX_HOME",
-            "HTTPS_PROXY",
-            "HTTP_PROXY",
-            "NO_PROXY",
-            "ALL_PROXY",
-            "SSL_CERT_FILE",
-            "NODE_EXTRA_CA_CERTS",
-        )
-    }
-    env["PATH"] = str(Path(exe).parent) + os.pathsep + env.get("PATH", "")
-    status = subprocess.run(
-        [exe, "login", "status"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    if (
-        status.returncode
-        or "using chatgpt" not in (status.stdout + status.stderr).lower()
-    ):
-        raise ValueError("请先登录本机剪辑 Agent。")
     stage = data["stage"]
     # Inline the repository skill so this works in an untrusted, non-git task directory too.
     skill = SKILL.read_text()
@@ -131,6 +89,7 @@ def cli_call(data, directory, *, task=None):
         + "\nrows 各行是 [窗口起点,起秒,止秒,原话]。boundaries 为各段补录开始的全局秒数。"
         "quiet 是低音量区间，actions 为鼠标动作秒数。decisions 覆盖每一个已有 id；若保持原边界则原样返回起止秒。"
         "additions 只列漏剪，id 固定为 0，action 用 cut 或 review。before 指应移除的原话，after 是保留的下一句。"
+        "locked 为 true 表示已由用户确认，保留其当前状态和边界，仍返回对应 id，禁止新增与其重叠的剪口。\n"
         "检查完整视频，逐项给出简短中文理由。下方只包含待分析数据。\n"
         + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     )
@@ -144,63 +103,15 @@ def cli_call(data, directory, *, task=None):
             skill + "\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         )
     save(directory / (stage + "-input.json"), data)
-    with tempfile.TemporaryDirectory(dir=directory) as cwd:
-        cmd = [
-            exe,
-            "exec",
-            "--ignore-user-config",
-            "--skip-git-repo-check",
-            "--ephemeral",
-            "--sandbox",
-            "read-only",
-            "--disable",
-            "shell_tool",
-            "--disable",
-            "multi_agent",
-            "--disable",
-            "apps",
-            "--disable",
-            "plugins",
-            "-c",
-            'web_search="disabled"',
-            "--json",
-            "--output-schema",
-            str(schema),
-            "-",
-        ]
-        try:
-            proc = run_agent(
-                task,
-                cmd,
-                cwd=cwd,
-                input=prompt,
-                text=True,
-                encoding="utf-8",
-                env=env,
-                timeout=360,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ValueError("剪辑 Agent 复核超时，原剪辑未改变。") from exc
-    last = None
-    usage = None
-    errors = []
-    for line in proc.stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if event.get("type") == "turn.completed":
-            usage = event.get("usage", {})
-        if event.get("type") in ("turn.failed", "error"):
-            errors.append(str(event.get("message") or event.get("error")))
-        item = event.get("item", {})
-        if item.get("type") == "agent_message":
-            last = item.get("text")
+    config = settings.current()["agent"]
+    proc, last, usage, errors = codex.invoke(
+        config, prompt, schema, directory, task=task
+    )
     save(
         directory / (stage + "-run.json"),
         {
             "auth": "ChatGPT",
+            "agent": config,
             "exit": proc.returncode,
             "usage": usage,
             "skill_sha256": hashlib.sha256(skill.encode()).hexdigest(),
@@ -301,7 +212,7 @@ def merge(plan, result, wave, rows=()):
     for item in result["decisions"]:
         i = item["id"] - 1
         c = cuts[i]
-        if c.get("editId"):
+        if locked(c):
             continue
         if c["kind"] == paragraph.KIND or "restartGap" in c:
             # Both model passes must accept these exact locally padded boundaries.
@@ -367,7 +278,7 @@ def merge(plan, result, wave, rows=()):
         ):
             flags.append(item)
             for c in cuts:
-                if c.get("editId"):
+                if locked(c):
                     continue
                 if item["start"] * fps < c["end"] and item["end"] * fps > c["start"]:
                     c.update(enabled=False, review=True, blocked=True)
@@ -391,7 +302,7 @@ def merge(plan, result, wave, rows=()):
         )
     # Full timeline review uses the same interruption rule as a local selection.
     for c in cuts:
-        if c.get("editId") or c["kind"] != "旁人说话" or c["agent"] == "keep":
+        if locked(c) or c["kind"] != "旁人说话" or c["agent"] == "keep":
             continue
         left, right = c["start"] / fps, c["end"] / fps
         context = {
@@ -419,7 +330,7 @@ def trial_cut(plan, flags, wave=None):
     trial = copy.deepcopy(plan)
     fps = trial["fps"]
     for c in trial["cuts"]:
-        if c.get("editId"):
+        if locked(c):
             continue
         action = c["agent"]
         blocked = c.get("blocked", False) or any(
@@ -457,7 +368,7 @@ def pause_baseline(plan, wave):
     for c in plan["cuts"]:
         if (
             c["kind"] != "停顿"
-            or c.get("editId")
+            or locked(c)
             or c.get("added")
             or not (c["enabled"] or c["review"])
         ):
@@ -475,7 +386,7 @@ def restore_pauses(plan, baseline, checks):
     cuts = []
     for c in plan["cuts"]:
         check = vetoes.get((c["start"], c["end"]))
-        if not check or c.get("editId") or c["enabled"] or "restartGap" in c:
+        if not check or locked(c) or c["enabled"] or "restartGap" in c:
             cuts.append(c)
             continue
         pauses = [
@@ -511,9 +422,10 @@ def review(folder, plan, progress, call=cli_call):
     rows = load(folder / "asr.json")
     if not rows:
         raise ValueError("缺少转写，无法复核")
+    original = plan["cuts"]
     plan = copy.deepcopy(plan)
     for c in plan["cuts"]:
-        if c.get("editId"):
+        if locked(c):
             continue
         for key in ("blocked", "added", "listen"):
             c.pop(key, None)
@@ -558,7 +470,7 @@ def review(folder, plan, progress, call=cli_call):
             key in scanned
             and c["kind"] == "疑似重录"
             and c.get("agent") == "keep"
-            and not c.get("editId")
+            and not locked(c)
             and not c.get("blocked")
             and not c.get("listen")
             and join.quiet_near(wave, c["start"], plan["fps"]) >= 180
@@ -567,9 +479,7 @@ def review(folder, plan, progress, call=cli_call):
             c.update(enabled=True, listen=True)
             disputed.add(key)
     late = {
-        (c["start"], c["end"])
-        for c in plan["cuts"]
-        if c["enabled"] and not c.get("editId")
+        (c["start"], c["end"]) for c in plan["cuts"] if c["enabled"] and not locked(c)
     } - scanned
     save(archive / "trial.json", plan)
     checks = join.verify(
@@ -589,6 +499,7 @@ def review(folder, plan, progress, call=cli_call):
         save(archive / "join-validated.json", checks)
     plan = restarts.finish(plan, restart_backups, wave)
     list(kept(plan))
+    ensure_preserved(original, plan["cuts"])
     save(archive / "automatic.json", plan)
     report = {"run": archive.name, "summary": summaries, "flags": flags}
     if checks:

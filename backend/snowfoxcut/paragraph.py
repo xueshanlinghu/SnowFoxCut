@@ -7,9 +7,9 @@ import numpy as np
 from .detect import normalize
 from .media import spans
 from .pacing import defaults, padding, retake_in
+from .protection import locked
 
 # Short false starts are already handled by the standard passes.
-LONG_GAP = 3
 LOOK_BACK = 60
 LOOK_AHEAD = 90
 MIN_TAKE = 5
@@ -18,10 +18,11 @@ KIND = "整段重录"
 
 def windows(data, wave):
     """Anchor the two takes to separate speech intervals, not ASR timestamps alone."""
+    minimum = defaults()["paragraph"]
     groups = []
     valleys = [(a / 100, b / 100) for a, b in spans(wave < -39) if b - a >= 18]
     for l, r in valleys:
-        if r - l < LONG_GAP or l < MIN_TAKE or r > data["duration"] - 1:
+        if r - l < minimum or l < MIN_TAKE or r > data["duration"] - 1:
             continue
         if any(
             c["kind"] == KIND and c["start"] < l and c["end"] >= r - 0.55
@@ -118,9 +119,7 @@ def candidate(group, decision, plan, wave):
         return None
     if any(left < t["at"] < right for t in plan.get("parts", [])):
         return None
-    if any(
-        c.get("editId") and c["start"] < right and c["end"] > left for c in plan["cuts"]
-    ):
+    if any(locked(c) and c["start"] < right and c["end"] > left for c in plan["cuts"]):
         return None
     return {
         "kind": KIND,
@@ -161,7 +160,7 @@ def propose(plan, wave, groups, result):
             c for c in cuts if c["start"] < item["end"] and c["end"] > item["start"]
         ]
         if any(
-            c.get("editId")
+            locked(c)
             or c["kind"] == KIND
             or c["start"] / plan["fps"] < a - 0.10
             or c["end"] / plan["fps"] > r

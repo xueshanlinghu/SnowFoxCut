@@ -5,15 +5,16 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import cam, desktop, workspace
+from . import cam, desktop, settings, workspace
 from .library import save
+from .protection import load_plan
 from .render import kept, render_video
-from .review import cli_call, load, review
+from .review import cli_call, review
 from .tasks import Cancelled
 
 
 def check_revision(folder, data):
-    plan = load(folder / "edit.json")
+    plan = load_plan(folder)
     if plan["revision"] != data["revision"]:
         raise ValueError("其他窗口更新了工程，请刷新")
     return plan
@@ -48,6 +49,7 @@ def review_timeline(folder, plan, task, auto):
         "state": "ready",
         "revision": plan["revision"],
         "cuts": proposal["cuts"],
+        "detection": settings.detection(),
         **report,
     }
 

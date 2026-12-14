@@ -4,5 +4,10 @@
   "leading": 0.2,
   "trailing": 0.1,
   "retake_extra_frames": 2,
-  "retake_tight_extra_frames": 3
+  "retake_tight_extra_frames": 3,
+  "pause": 0.82,
+  "restart": 1.5,
+  "paragraph": 3,
+  "priority": 8,
+  "audition": 3
 }
