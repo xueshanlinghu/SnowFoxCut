@@ -1,0 +1,366 @@
+"""Validate speech edits against the audio of the proposed timeline before committing."""
+
+import itertools
+import re
+from threading import Lock
+
+import numpy as np
+
+from . import paragraph
+from .detect import normalize
+from .library import save
+from .media import HZ, pcm, spans, transcribe
+from .render import kept
+
+# MLX shares its model within the server process.
+_asr_lock = Lock()
+PARAGRAPH_FOLLOW_SECONDS = 60
+SPEECH = {"重录", "重复", "重复表达", "旁人说话", "整段重录", "补录衔接"}
+
+
+def needs_check(c, wave, fps, late):
+    if not c["enabled"] or c.get("editId"):
+        return False
+    a, b = c["start"], c["end"]
+    if (a, b) in late or c["kind"].removeprefix("疑似") in SPEECH:
+        return True
+    sound = wave[round(a * 100 / fps) : round(b * 100 / fps)]
+    # A label like "pause" is insufficient if a cut reaches into speech.
+    return not len(sound) or bool(np.any(sound >= -39))
+
+
+def quiet_near(wave, frame, fps):
+    center = round(frame * 100 / fps)
+    start = max(0, center - 100)
+    return max(
+        (
+            int(b - a) * 10
+            for a, b in spans(wave[start : center + 100] < -39)
+            if a + start - 3 <= center <= b + start + 3
+        ),
+        default=0,
+    )
+
+
+def transcribe_clip(signal):
+    if len(signal) < HZ // 2:
+        return ""
+    with _asr_lock:
+        return " ".join(row["text"] for row in transcribe(signal))
+
+
+def context(signal, intervals, c, fps, seconds=5, *, follow=None):
+    """Hold every other cut fixed. Compare the same retained flanks, with and without this cut."""
+    a, b = c["start"], c["end"]
+
+    def sample(f):
+        return round(f * HZ / fps)
+
+    def piece(l, r):
+        return signal[sample(l) : sample(r)]
+
+    if follow is None:
+        follow = seconds
+    limit = seconds * HZ
+    left = []
+    right = []
+    for l, r in intervals:
+        if r <= a:
+            left.append(piece(max(l, r - seconds * fps), r))
+        elif l >= b:
+            right.append(piece(l, min(r, l + follow * fps)))
+    before = np.concatenate(left)[-limit:] if left else signal[:0]
+    after = np.concatenate(right)[: follow * HZ] if right else signal[:0]
+    original = np.concatenate([before, piece(a, b), after])
+    edited = np.concatenate([before, after])
+    return original, edited, round(len(before) / HZ, 3)
+
+
+def phrase_key(text):
+    return re.sub("[的了啊呢呀]", "", normalize(text))
+
+
+def isolated_phrases(plan, rows, wave):
+    """Nominate a separate echo of a sentence ending. Never override any existing decision."""
+    gaps = [(l / 100, r / 100) for l, r in spans(wave < -39) if r - l >= 18]
+    fps = plan["fps"]
+    cuts = list(plan["cuts"])
+    for previous, current in itertools.pairwise(rows):
+        if (
+            previous["window"] != current["window"]
+            or not 0 <= current["start"] - previous["end"] <= 0.5
+        ):
+            continue
+        prefix = phrase_key(previous["text"])
+        tail = phrase_key(current["text"])
+        if (
+            not 5 <= len(tail) <= 20
+            or len(prefix) <= len(tail)
+            or not prefix.endswith(tail)
+        ):
+            continue
+
+        def nearest(t):
+            return min(
+                (g for g in gaps if abs(g[0] - t) <= 0.3),
+                key=lambda g: abs(g[0] - t),
+                default=None,
+            )
+
+        left = nearest(current["start"])
+        right = nearest(current["end"])
+        if not left or not right or not 0.5 <= right[0] - left[1] <= 4:
+            continue
+
+        # Pick the earliest frame with quiet samples on both sides of the
+        # boundary. Rounding a valley onset alone can land in the preceding word.
+        def quiet_frame(gap):
+            start, end = gap
+            for frame in range(
+                max(1, round(start * fps)), min(plan["frames"], round(end * fps))
+            ):
+                index = round(frame * 100 / fps)
+                if np.max(wave[index - 1 : index + 1]) < -39:
+                    return frame
+            return None
+
+        a, b = quiet_frame(left), quiet_frame(right)
+        if a is None or b is None or a >= b:
+            continue
+        if any(a <= c["end"] and c["start"] <= b for c in cuts):
+            continue
+        if any(a <= v["at"] <= b for v in plan.get("parts", [])):
+            continue
+        cuts.append(
+            {
+                "kind": "重复",
+                "text": current["text"],
+                "after": "",
+                "start": a,
+                "end": b,
+                "enabled": False,
+                "review": True,
+                "agent": "review",
+                "added": True,
+                "isolated": True,
+                "note": "独立短句与上文末尾重复，按剪后口播核对。",
+                "clicks": sum(a <= t * fps < b for t in plan.get("clicks", [])),
+            }
+        )
+    return {**plan, "cuts": sorted(cuts, key=lambda c: c["start"])}
+
+
+def repeat_evidence(item):
+    """Check whether an isolated short phrase survives intact in the actual join."""
+
+    phrase = phrase_key(item["removed"])
+    if (
+        not 5 <= len(phrase) <= 20
+        or min(item["quietBeforeMs"], item["quietAfterMs"]) < 180
+    ):
+        return False
+    return phrase_key(item["original"]).count(phrase) >= 2 and phrase in phrase_key(
+        item["edited"]
+    )
+
+
+def evidence(
+    folder, plan, rows, wave, indices, redact, seconds=5, *, full_review=False
+):
+    fps = plan["fps"]
+    signal = pcm(folder / "source.mp4", 1)
+    intervals = list(kept(plan))
+    items = []
+    for i in indices:
+        c = plan["cuts"][i]
+        a, b = c["start"], c["end"]
+        extended = full_review and c["kind"] == paragraph.KIND
+        original, edited, seam = context(
+            signal,
+            intervals,
+            c,
+            fps,
+            seconds,
+            follow=PARAGRAPH_FOLLOW_SECONDS if extended else seconds,
+        )
+        # Preserve the local join transcription. Only the shared continuation
+        # needs extra ASR, in non-overlapping blocks below the 26 s ASR window.
+        continuation = {}
+        if extended:
+            split = round(seam * HZ) + seconds * HZ
+            tail = edited[split:]
+            if len(tail) >= HZ // 2:
+                original = original[: -len(tail)]
+                edited = edited[:split]
+                step = 25 * HZ
+                text = " ".join(
+                    transcribe_clip(tail[i : i + step])
+                    for i in range(0, len(tail), step)
+                )
+                continuation = {
+                    "retainedContinuation": redact(text),
+                    "continuationFromSeconds": seconds,
+                    "continuationToSeconds": round(seconds + len(tail) / HZ, 3),
+                }
+        removed = signal[round(a * HZ / fps) : round(b * HZ / fps)]
+        quiet = [
+            (int(l), int(r))
+            for l, r in spans(wave[round(a * 100 / fps) : round(b * 100 / fps)] < -39)
+            if r - l >= 12
+        ]
+        excerpt = [
+            redact(r["text"])
+            for r in rows
+            if a / fps - 1 < r["end"] and r["start"] < b / fps + 1
+        ]
+        items.append(
+            {
+                "id": i + 1,
+                **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
+                **continuation,
+                "original": redact(transcribe_clip(original)),
+                "edited": redact(transcribe_clip(edited)),
+                "removed": redact(transcribe_clip(removed))
+                if len(removed) >= HZ // 2 and np.max(np.abs(removed)) > 0.01
+                else "",
+                "quietInside": [[l / 100, r / 100] for l, r in quiet],
+                "joinSeconds": seam,
+                "removedSeconds": round((b - a) / fps, 3),
+                "excerpt": excerpt,
+                "quietBeforeMs": quiet_near(wave, a, fps),
+                "quietAfterMs": quiet_near(wave, b, fps),
+            }
+        )
+    for item in items:
+        item["isolatedRepeat"] = repeat_evidence(item)
+    return items
+
+
+def missing_term(item):
+    """An immediately repeated short term must survive at least once."""
+    if item["removedSeconds"] > 4:
+        return False
+    original = normalize(item["original"])
+    edited = normalize(item["edited"])
+    for match in re.finditer(r"(?=([a-z0-9一-龥]{2,8})[啊呢呀嘛，]?\1)", original):
+        term = match.group(1)
+        if term not in edited and any(term in normalize(t) for t in item["excerpt"]):
+            return True
+    return False
+
+
+def decisions(items, response):
+    if not isinstance(response, dict) or not isinstance(
+        response.get("decisions"), list
+    ):
+        raise TypeError("剪后校验返回格式有误")
+    by_id = {}
+    for answer in response["decisions"]:
+        if (
+            not isinstance(answer, dict)
+            or type(answer.get("id")) != int
+            or answer["id"] in by_id
+            or answer.get("verdict") not in ("redundant", "natural", "loss", "unsure")
+            or not isinstance(answer.get("reason"), str)
+            or not answer["reason"].strip()
+        ):
+            raise ValueError("剪后校验缺少判断依据或编号重复")
+        by_id[answer["id"]] = answer
+    if set(by_id) != {item["id"] for item in items}:
+        raise ValueError("剪后校验未完整覆盖试剪片段")
+    return by_id
+
+
+def verify(
+    folder,
+    plan,
+    rows,
+    wave,
+    archive,
+    call,
+    redact,
+    progress,
+    late=(),
+    only=None,
+    disputed=(),
+):
+    """A separate, veto-only model pass. Never expose prior reasons to the verifier."""
+    indices = [
+        i
+        for i, c in enumerate(plan["cuts"])
+        if (only is None or (c["start"], c["end"]) in only)
+        and needs_check(c, wave, plan["fps"], late)
+    ]
+    if not indices:
+        return []
+    if not (folder / "source.mp4").is_file():
+        raise ValueError("找不到剪后校验需要的预览音轨，未应用剪辑。")
+    progress(f"重新转写并校验 {len(indices)} 处剪口前后的口播")
+    items = evidence(
+        folder,
+        plan,
+        rows,
+        wave,
+        indices,
+        redact,
+        seconds=5 if only is not None else 10,
+        full_review=only is None,
+    )
+    packet = {"stage": "join", "items": items}
+    save(archive / "join-input.json", packet)
+    answers = decisions(items, call(packet, archive))
+    results = []
+    for item in items:
+        ident = item["id"]
+        c = plan["cuts"][ident - 1]
+        answer = answers[ident]
+        verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
+        if not normalize(item["original"]) or not normalize(item["edited"]):
+            verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif verdict != "loss" and missing_term(item):
+            verdict, reason = "loss", "剪后转写缺少原来连续说出的关键词，保留原录。"
+        elif (
+            verdict == "redundant"
+            and (c["kind"] in ("重复", "重复表达") or item["removedSeconds"] < 1)
+            and min(item["quietBeforeMs"], item["quietAfterMs"]) < 120
+        ):
+            verdict, reason = "natural", "重复短语两端缺少独立气口，保留连续讲解。"
+        if c.pop("isolated", False) and verdict == "redundant":
+            if not item["isolatedRepeat"]:
+                verdict, reason = "unsure", "接缝中未验证到两次表达和完整保留的一遍。"
+            else:
+                c.update(note="剪后校验通过。" + reason)
+        is_late = (c["start"], c["end"]) in late
+        split_vote = (c["start"], c["end"]) in disputed
+        if (
+            verdict == "redundant"
+            and (split_vote or (is_late and item["removedSeconds"] < 1))
+            and not normalize(item["removed"])
+        ):
+            verdict, reason = "unsure", "无法单独识别被删短句，保留原录。"
+        if split_vote and verdict == "redundant":
+            c.update(agent="cut", note="初审和复查有分歧，剪后校验通过。" + reason)
+        if verdict != "redundant":
+            c.update(
+                enabled=False,
+                review=False,
+                listen=True,
+                agent="keep",
+                note="剪后校验保留。" + reason,
+            )
+        elif is_late:
+            c["listen"] = True
+        results.append(
+            {
+                "id": ident,
+                "start": c["start"],
+                "end": c["end"],
+                "verdict": verdict,
+                "reason": reason,
+                "late": is_late,
+                "disputed": split_vote,
+                "enabled": c["enabled"],
+            }
+        )
+    save(archive / "join-validated.json", results)
+    return results

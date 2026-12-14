@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "cuts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer"
+          },
+          "end": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "吞咽口水",
+              "咳嗽",
+              "打嗝",
+              "旁人说话",
+              "开关门",
+              "重录",
+              "长停顿",
+              "重复表达"
+            ]
+          },
+          "confirmed": {
+            "type": "boolean"
+          },
+          "restart": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "kind",
+          "confirmed",
+          "restart",
+          "reason",
+          "before",
+          "after"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "summary",
+    "cuts"
+  ],
+  "additionalProperties": false
+}

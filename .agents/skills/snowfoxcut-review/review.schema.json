@@ -1,0 +1,140 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "cut",
+              "review",
+              "replace"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "片头",
+              "片尾",
+              "重录",
+              "整段重录",
+              "旁人说话",
+              "重复",
+              "停顿",
+              "翻页",
+              "切屏",
+              "补录衔接",
+              "短声待查",
+              "等待"
+            ]
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "start",
+          "end",
+          "action",
+          "kind",
+          "before",
+          "after",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "additions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "cut",
+              "review",
+              "replace"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "片头",
+              "片尾",
+              "重录",
+              "整段重录",
+              "旁人说话",
+              "重复",
+              "停顿",
+              "翻页",
+              "切屏",
+              "补录衔接",
+              "短声待查",
+              "等待"
+            ]
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "start",
+          "end",
+          "action",
+          "kind",
+          "before",
+          "after",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "summary",
+    "decisions",
+    "additions"
+  ],
+  "additionalProperties": false
+}

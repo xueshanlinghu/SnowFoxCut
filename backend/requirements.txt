@@ -1,0 +1,3 @@
+numpy==1.26.4
+mlx-whisper==0.4.3
+Pillow==13.0.0

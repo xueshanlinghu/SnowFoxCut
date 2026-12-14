@@ -1,0 +1,8 @@
+{
+  "clause": 0.2,
+  "sentence": 0.5,
+  "leading": 0.2,
+  "trailing": 0.1,
+  "retake_extra_frames": 2,
+  "retake_tight_extra_frames": 3
+}

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="276" viewBox="0 0 1200 276" role="img" aria-labelledby="title desc">
+  <title id="title">SnowFoxCut · AI 视频剪辑工作台</title>
+  <desc id="desc">时间线示意。两段口播之间的长停顿被缩短，红色播放头指向剪接处。</desc>
+  <defs>
+    <path id="phrase-a" d="M0 -4v8 M8 -8v16 M16 -17v34 M24 -14v28 M32 -24v48 M40 -21v42 M48 -12v24 M56 -17v34 M64 -8v16 M72 -5v10 M80 -11v22 M88 -18v36 M96 -21v42 M104 -14v28 M112 -12v24 M120 -6v12 M128 -3v6 M136 -6v12 M144 -12v24 M152 -17v34 M160 -10v20 M168 -5v10 M176 -3v6"/>
+    <path id="phrase-b" d="M0 -3v6 M8 -7v14 M16 -14v28 M24 -10v20 M32 -18v36 M40 -24v48 M48 -18v36 M56 -20v40 M64 -11v22 M72 -8v16 M80 -4v8 M88 -8v16 M96 -14v28 M104 -12v24 M112 -18v36 M120 -11v22 M128 -6v12 M136 -3v6 M144 -5v10 M152 -10v20 M160 -6v12 M168 -3v6"/>
+    <pattern id="ticks" width="48" height="14" patternUnits="userSpaceOnUse">
+      <path d="M1 14V1 M13 14V9 M25 14V9 M37 14V9" stroke="#b4c6e1" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="276" rx="24" fill="#fff"/>
+  <g font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+    <!-- logo:start -->
+    <svg x="56" y="83" width="75" height="75" viewBox="0 0 100 100">
+      <title>SnowFoxCut</title>
+      <rect width="100" height="100" rx="25" fill="#255edc"/>
+      <g fill="#fff">
+        <path d="M38 17C39 31 21 40 32 60C29 46 36 35 48 31L46 16Q46 12 49 14L63 24L78 15Q82 13 82 17L81 43C89 64 71 85 48 85C27 85 13 70 13 51C13 36 23 23 38 17Z"/>
+        <path fill="#255edc" d="M45 43Q42 41 42 45V66Q42 70 46 68L64 57Q67 55 64 53Z"/>
+      </g>
+    </svg>
+    <!-- logo:end -->
+    <text x="150" y="144" font-size="68" font-weight="700" letter-spacing="-2.6" fill="#192230">SnowFoxCut</text>
+    <text x="59" y="206" font-size="32" font-weight="500" letter-spacing="1" fill="#596579">AI 视频剪辑工作台</text>
+    <g font-size="24" font-weight="500" fill="#596579" text-anchor="end">
+      <text x="602" y="103">原录</text>
+      <text x="602" y="203">剪后</text>
+    </g>
+    <rect x="624" y="28" width="520" height="14" fill="url(#ticks)"/>
+    <rect x="624" y="60" width="520" height="68" rx="10" fill="#edf4ff"/>
+    <rect x="832" y="60" width="106" height="68" fill="#f2f4f7"/>
+    <path d="M839 94h92" stroke="#acbdd5" stroke-width="3" stroke-dasharray="4 5"/>
+    <path d="M832 128v32 M938 128l-78 32" stroke="#b6c9e7" stroke-dasharray="4 4" stroke-width="2" fill="none"/>
+    <rect x="624" y="160" width="218" height="68" rx="10" fill="#e2edff"/>
+    <rect x="850" y="160" width="216" height="68" rx="10" fill="#e2edff"/>
+    <g stroke="#255edc" stroke-width="4.5" stroke-linecap="round">
+      <use href="#phrase-a" x="644" y="94"/>
+      <use href="#phrase-b" x="952" y="94"/>
+      <use href="#phrase-a" x="644" y="194"/>
+      <use href="#phrase-b" x="874" y="194"/>
+    </g>
+    <path d="M846 154v87" stroke="#ed4e50" stroke-width="3"/>
+    <path d="M836 142q0-3 3-3h14q3 0 3 3v10l-10 8-10-8z" fill="#ed4e50"/>
+  </g>
+</svg>

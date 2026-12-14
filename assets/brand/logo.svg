@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100" role="img" aria-label="SnowFoxCut">
+  <title>SnowFoxCut</title>
+  <rect width="100" height="100" rx="25" fill="#255edc"/>
+  <g fill="#fff">
+    <path d="M38 17C39 31 21 40 32 60C29 46 36 35 48 31L46 16Q46 12 49 14L63 24L78 15Q82 13 82 17L81 43C89 64 71 85 48 85C27 85 13 70 13 51C13 36 23 23 38 17Z"/>
+    <path fill="#255edc" d="M45 43Q42 41 42 45V66Q42 70 46 68L64 57Q67 55 64 53Z"/>
+  </g>
+</svg>

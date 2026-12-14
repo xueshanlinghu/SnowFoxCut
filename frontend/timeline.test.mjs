@@ -1,0 +1,339 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compose, signature, time } from "./src/model.ts";
+const cuts = [
+  { start: 10, end: 20, enabled: true },
+  { start: 40, end: 45, enabled: false },
+  { start: 50, end: 70, enabled: true },
+];
+test("Ripple deletes produce an uninterrupted output. Joints belong to the next clip.", () => {
+  const s = compose(cuts, 100);
+  assert.equal(s.total, 70);
+  assert.deepEqual(s.points, [10, 30, 40]);
+  assert.deepEqual(
+    [0, 9, 10, 39, 40, 69].map(s.source),
+    [0, 9, 20, 49, 70, 99],
+  );
+  for (let i = 0; i < s.total; i++) assert.equal(s.output(s.source(i)), i);
+  for (let f = 50; f < 70; f++) assert.equal(s.output(f), 40);
+});
+test("Restoring a cut returns its frames without moving the other source boundaries", () => {
+  const updated = cuts.map((c, i) => (i === 0 ? { ...c, enabled: false } : c));
+  const s = compose(updated, 100);
+  assert.notEqual(signature(cuts), signature(updated));
+  assert.equal(s.total, 80);
+  assert.deepEqual(s.points, [10, 40, 50]);
+  assert.equal(s.source(50), 70);
+  assert.equal(compose([], 100).source(99), 99);
+});
+test("Frame clock rolls over at exactly 30 frames", () => {
+  assert.equal(time(1799, 30), "00:59:29");
+  assert.equal(time(1800, 30), "01:00:00");
+});
+test("Trimming both ends creates no phantom clips and maps to original frame numbers", () => {
+  const s = compose(
+    [
+      { start: 0, end: 10, enabled: true },
+      ...cuts.slice(1),
+      { start: 95, end: 100, enabled: true },
+    ],
+    100,
+  );
+  assert.deepEqual(
+    s.clips.map((c) => [c.from, c.to]),
+    [
+      [10, 50],
+      [70, 95],
+    ],
+  );
+  assert.equal(s.total, 65);
+  assert.equal(s.source(0), 10);
+  assert.equal(s.source(64), 94);
+  assert.equal(s.output(0), 0);
+  assert.equal(s.output(96), 65);
+  for (let i = 0; i < s.total; i++) assert.equal(s.output(s.source(i)), i);
+});
+test("A review marker can be retained without splitting footage, seams are physical joins", () => {
+  const plan = [
+    { start: 0, end: 8, enabled: true },
+    { start: 25, end: 35, enabled: false, review: true },
+    { start: 60, end: 75, enabled: false },
+    { start: 95, end: 100, enabled: true },
+  ];
+  const s = compose(plan, 100, [70]);
+  assert.equal(s.markers.length, 4);
+  assert.deepEqual(
+    s.markers.map((m) => m.state),
+    ["首尾裁剪", "待复核", "已保留", "首尾裁剪"],
+  );
+  assert.equal(s.seams.length, 1);
+  assert.equal(s.joints.length, 1);
+  assert.equal(s.clips.length, 2);
+  assert.equal(s.source(s.seams[0].point), 70);
+  const cut = compose(
+    plan.map((c, i) => (i === 2 ? { ...c, enabled: true } : c)),
+    100,
+    [70],
+  );
+  assert.equal(cut.seams.length, 0);
+  assert.equal(cut.joints.length, 1);
+  assert.equal(cut.joints[0].index, 2);
+  assert.equal(cut.source(cut.joints[0].point), 75);
+});
+test("7 original candidates give two internal cuts, two trims, three pending and a recording seam", () => {
+  const c = [
+    [0, 8],
+    [150, 168],
+    [2215, 2473],
+    [6394, 6422],
+    [10869, 10881],
+    [16067, 16075],
+    [17086, 17092],
+  ].map(([start, end], i) => ({
+    start,
+    end,
+    enabled: [0, 1, 4, 6].includes(i),
+    review: [2, 3, 5].includes(i),
+  }));
+  const seq = compose(c, 17092, [16073]);
+  assert.equal(seq.markers.length, 7);
+  assert.equal(seq.edges, 2);
+  assert.equal(seq.joints.length, 3);
+  assert.equal(seq.clips.length, 4);
+  assert.equal(seq.markers.filter((m) => m.state === "待复核").length, 3);
+});
+
+import { frameAt, scrollGeometry, zoomLeft } from "./src/viewport.ts";
+test("Scrollbar travels exactly from head to tail at every zoom including the minimum thumb size", () => {
+  for (const zoom of [1, 1.1, 2, 8, 256]) {
+    const viewport = 989,
+      width = viewport * zoom;
+    const geometry = scrollGeometry(viewport, width, 0);
+    assert.ok(geometry.thumb >= 38);
+    assert.equal(geometry.position(-500), 0);
+    assert.equal(
+      geometry.position(viewport - geometry.thumb),
+      width - viewport,
+    );
+    assert.equal(geometry.position(viewport + 500), width - viewport);
+    const middle = scrollGeometry(viewport, width, (width - viewport) / 2);
+    assert.ok(
+      Math.abs(middle.position(middle.offset) - (width - viewport) / 2) < 1e-6,
+    );
+  }
+});
+test("Scrub outside the visible range stays at its edge, including the last frame", () => {
+  assert.equal(frameAt(-50, 1000, 1000, 4000, 8000), 2000);
+  assert.equal(frameAt(1250, 1000, 1000, 4000, 8000), 4000);
+  assert.equal(frameAt(1000, 3000, 1000, 4000, 8000), 7999);
+  assert.equal(frameAt(500, 3000, 1000, 4000, 8000), 7000);
+});
+test("Zoom anchors the playhead if visible and the section being browsed otherwise", () => {
+  assert.equal(zoomLeft(500, 1000, 2000, 4000, 800), 1300);
+  assert.equal(zoomLeft(500, 1000, 2000, 4000, 120), 1500);
+  assert.equal(zoomLeft(500, 1000, 2000, 1000, 800), 0);
+});
+
+import {
+  insertEdits,
+  removeEdit,
+  originalRange,
+  upcoming,
+  nextRate,
+  matches,
+} from "./src/editing.ts";
+test("J and L start at 1x, change direction and stop accelerating at 4x", () => {
+  let r = 0;
+  for (const dir of [-1, 1, -1])
+    for (const speed of [1, 1.5, 2, 3, 4, 4]) {
+      r = nextRate(r, dir);
+      assert.equal(r, dir * speed);
+    }
+});
+test("Review follows the next visible marker, including the exact frame", () => {
+  const points = [10, 20, 30, 40];
+  for (const [f, i] of [
+    [0, 1],
+    [20, 1],
+    [21, 3],
+    [70, 3],
+  ])
+    assert.equal(upcoming(points, [1, 3], f), i);
+  assert.equal(upcoming(points, [], 1), -1);
+  assert.equal(matches({ kind: "旁人说话" }, "重录"), true);
+  assert.equal(matches({ kind: "停顿", listen: true }, "建议试听"), true);
+});
+test("Selections never consume hidden frames at either endpoint", () => {
+  const s = compose(cuts, 100);
+  assert.deepEqual(originalRange(s, { start: 10, end: 40 }), {
+    start: 20,
+    end: 50,
+  });
+  assert.deepEqual(originalRange(s, { start: 9, end: 10 }), {
+    start: 9,
+    end: 10,
+  });
+  assert.throws(() => originalRange(s, { start: 0, end: 70 }));
+});
+test("Undo across an existing join restores its exact decision and other edits", () => {
+  const s = compose(cuts, 100);
+  const edit = {
+    ...originalRange(s, { start: 8, end: 13 }),
+    enabled: true,
+    editId: "a",
+  };
+  const another = { start: 81, end: 85, enabled: true, editId: "b" };
+  const next = insertEdits(cuts, [edit, another]);
+  assert.equal(compose(next, 100).total, 61);
+  assert.deepEqual(removeEdit(removeEdit(next, "a"), "b"), cuts);
+});
+
+import {
+  playbackSpans,
+  setPlaybackSpeed,
+  spliceAudio,
+} from "./src/playback.ts";
+
+function toneWav() {
+  // One 16-bit sample per frame. Include a padded metadata chunk as in FFmpeg WAVs.
+  const header = Buffer.alloc(54);
+  header.write("RIFF");
+  header.writeUInt32LE(246, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(30, 24);
+  header.writeUInt32LE(60, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write("JUNK", 36);
+  header.writeUInt32LE(1, 40);
+  header.write("data", 46);
+  header.writeUInt32LE(200, 50);
+  const wav = new Uint8Array(254);
+  wav.set(header);
+  new Int16Array(wav.buffer, 54).set(Array.from({ length: 100 }, (_, i) => i));
+  return wav.buffer;
+}
+async function playSamples(s, first, last) {
+  const wav = spliceAudio(toneWav(), 30, playbackSpans(s, first, last));
+  const out = await wav.arrayBuffer();
+  assert.equal(wav.type, "audio/wav");
+  assert.equal(new DataView(out).getUint32(4, true), out.byteLength - 8);
+  assert.equal(new DataView(out).getUint32(50, true), out.byteLength - 54);
+  return new Int16Array(out, 54);
+}
+test("Each forward playback speed enables pitch correction on the audible player", () => {
+  for (const speed of [1, 1.5, 2, 3, 4]) {
+    const media = { preservesPitch: false, playbackRate: 0 };
+    setPlaybackSpeed(media, speed);
+    assert.equal(media.preservesPitch, true);
+    assert.equal(media.playbackRate, speed);
+  }
+});
+test("Audio starts at the playhead and appends all remaining clips in video order", async () => {
+  const s = compose(cuts, 100, [25, 78]);
+  for (let first = 0; first < s.total; first++) {
+    const audio = await playSamples(s, first, s.total);
+    assert.deepEqual(
+      [...audio],
+      Array.from({ length: s.total - first }, (_, i) => s.source(first + i)),
+    );
+  }
+});
+
+test("An audition across adjacent manual and automatic cuts skips both without overwriting the lead-in", async () => {
+  const s = compose(
+    [cuts[0], { start: 20, end: 26, enabled: true, editId: "extra" }],
+    100,
+  );
+  assert.deepEqual(
+    [...(await playSamples(s, 7, 14))],
+    [7, 8, 9, 26, 27, 28, 29],
+  );
+  assert.deepEqual([...(await playSamples(s, 10, 13))], [26, 27, 28]);
+  assert.deepEqual([...(await playSamples(s, 0, 3))], [0, 1, 2]);
+  assert.deepEqual(
+    [...(await playSamples(s, s.total - 3, s.total))],
+    [97, 98, 99],
+  );
+});
+
+test("Manual markers retain their identity next to an automatic cut at the same frame", () => {
+  const plan = [
+    { start: 10, end: 20, enabled: true, kind: "停顿" },
+    {
+      start: 20,
+      end: 26,
+      enabled: true,
+      kind: "手动剪切",
+      origin: "手动",
+      editId: "manual",
+    },
+    {
+      start: 40,
+      end: 45,
+      enabled: true,
+      kind: "吞咽口水",
+      origin: "选区 AI",
+      editId: "ai",
+    },
+    { start: 70, end: 75, enabled: true, kind: "停顿", listen: true },
+  ];
+  const seq = compose(plan, 100);
+  assert.equal(seq.points[0], seq.points[1]);
+  assert.deepEqual(
+    seq.markers.map((m) => m.manual),
+    [false, true, false, false],
+  );
+  assert.equal(seq.markers[3].listen, true);
+  const restored = compose([{ ...plan[1], enabled: false }], 100).markers[0];
+  assert.equal(restored.manual, true);
+  assert.equal(restored.state, "已保留");
+});
+
+import { speechIndex, listeningCues } from "./src/listening.ts";
+test("Only sustained transcribed speech gets priority, excluding quiet waits even if ASR spans them", () => {
+  const rows = [
+    { start: 0, end: 25, text: "先讲解这一段" },
+    { start: 5, end: 17, text: "重复窗口" },
+  ];
+  const wave = Array(2500).fill(-70);
+  const cut = { start: 0, end: 750, enabled: true, review: false };
+  assert.equal(speechIndex(rows, wave, 30)(cut), false);
+  wave.fill(-20, 500, 1200);
+  assert.equal(speechIndex(rows, wave, 30)(cut), false);
+  wave.fill(-20, 1600, 1700);
+  const isLong = speechIndex(rows, wave, 30);
+  assert.ok(isLong(cut));
+  assert.equal(isLong({ ...cut, start: 151 }), false);
+  assert.equal(isLong({ ...cut, enabled: false }), false);
+  assert.equal(isLong({ ...cut, review: true }), false);
+  assert.equal(speechIndex([], wave, 30)(cut), false);
+  assert.equal(
+    speechIndex([{ start: 0, end: 25, text: "……" }], wave, 30)(cut),
+    false,
+  );
+});
+test("Presentation flags follow edits and preserve manual colors, ordinary listen flags and the underlying plan", () => {
+  const all = [
+    { start: 0, end: 600, enabled: true, kind: "手动剪切", origin: "手动" },
+    { start: 600, end: 1200, enabled: true, kind: "停顿", listen: true },
+  ];
+  const isLong = speechIndex(
+    [{ start: 0, end: 20, text: "完整的第一段口播内容" }],
+    Array(4000).fill(-20),
+    30,
+  );
+  const cues = listeningCues(all, isLong);
+  assert.equal(cues.filter((c) => matches(c, "建议试听")).length, 2);
+  assert.equal(cues.filter((c) => c.longSpeech).length, 1);
+  const seq = compose(cues, 1250);
+  assert.equal(seq.markers[0].manual, true);
+  assert.equal(seq.markers[0].longSpeech, true);
+  assert.equal(seq.markers[1].longSpeech, false);
+  assert.equal(seq.markers[1].listen, true);
+  assert.equal(all[0].listen, undefined);
+  assert.equal(signature(all), signature(cues));
+});

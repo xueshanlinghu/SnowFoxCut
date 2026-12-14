@@ -1,0 +1,1 @@
+仅对包含 retainedContinuation 的整段重录项，校验时把这段实际保留的后续讲解接到 edited 和 original 各自的末尾。它从接缝后 continuationFromSeconds 秒延伸到 continuationToSeconds 秒。对照完整重讲是否覆盖前一遍的有效内容，不能仅因接缝附近尚未讲到某个步骤就判定丢失。仅在后文确实重新讲清同一操作或知识时才算覆盖。偶然提及相同名词、跨话题重复词语不算覆盖。局部接缝仍需完整流畅，信息缺失或证据不足时保留。其他项按原有规则判断。
