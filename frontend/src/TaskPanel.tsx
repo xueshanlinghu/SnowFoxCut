@@ -23,7 +23,7 @@ const clock = (s: number) =>
   String(Math.floor(s % 60)).padStart(2, "0");
 const stages = {
   download: ["download"],
-  open: ["picker", "inspect", "timeline", "preview", "wave"],
+  open: ["picker", "inspect", "timeline", "preview", "display"],
   edit: ["inspect", "transcribe", "detect", "scan", "verify", "saving"],
   render: ["picker", "render", "validate"],
 };
@@ -215,10 +215,12 @@ export function TaskPanel({
           : ListChecks;
   const label = q
     ? active
-      ? (q.kind === "render" ? t("renderTitle") : t(q.step)) +
-        (q.percent == null
-          ? " · " + (index(q) + 1) + "/" + stages[q.kind].length
-          : " " + q.percent + "%")
+      ? q.kind === "open" && q.step === "display"
+        ? t("display")
+        : (q.kind === "render" ? t("renderTitle") : t(q.step)) +
+          (q.percent == null
+            ? " · " + (index(q) + 1) + "/" + stages[q.kind].length
+            : " " + q.percent + "%")
       : title(q)
     : t("tasks");
   return (

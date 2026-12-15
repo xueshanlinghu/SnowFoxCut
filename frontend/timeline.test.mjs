@@ -435,3 +435,41 @@ test("Overlapping local times switch to the right video, pointer and thumbnail",
   assert.equal(mediaBase("/job/", 2, true), "/job/media/2/");
   assert.equal(mediaBase("/job/", 0, false), "/job/");
 });
+
+import { openingTarget, visibleTiles } from "./src/overview.ts";
+test("Open at output zero even when a long suggested cut is far from the start", () => {
+  const seq = compose(
+    [
+      { start: 0, end: 9, enabled: true },
+      { start: 609, end: 730, enabled: true },
+    ],
+    1200,
+  );
+  const initial = (cut) => {
+    const index = openingTarget(cut, seq.points.length);
+    return index === null ? 0 : seq.points[index];
+  };
+  assert.equal(initial(null), 0);
+  assert.equal(seq.source(initial(null)), 9);
+  assert.equal(initial("2"), 600);
+  for (const bad of ["0", "-1", "1.2", "NaN", "3"])
+    assert.equal(initial(bad), 0);
+});
+test("First paint needs all visible sources, excludes removed clips and deduplicates samples", () => {
+  const seq = compose(
+    [{ start: 120, end: 240, enabled: true }],
+    360,
+    [120, 240],
+  );
+  const map = [
+    [0, 0, 120, 0],
+    [120, 0, 120, 1],
+    [240, 120, 120, 2],
+  ];
+  assert.deepEqual(visibleTiles(seq, map, 30, 960, 0, 960, 180), [
+    [0, 0],
+    [2, 1],
+  ]);
+  assert.deepEqual(visibleTiles(seq, map, 30, 960, 480, 480, 180), [[2, 1]]);
+  assert.deepEqual(visibleTiles(seq, map, 30, 1, 0, 1, 0), []);
+});

@@ -315,7 +315,7 @@ def verify(
     ]
     if not indices:
         return []
-    if not (folder / "source.mp4").is_file():
+    if not timeline_audio(folder)[0].is_file():
         raise ValueError("找不到剪后校验需要的预览音轨，未应用剪辑。")
     progress(f"重新转写并校验 {len(indices)} 处剪口前后的口播")
     items = evidence(

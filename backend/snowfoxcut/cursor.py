@@ -3,7 +3,6 @@
 import io
 import math
 import struct
-from bisect import bisect_right
 
 from PIL import Image
 
@@ -98,20 +97,31 @@ def atlas(data, scale, work, frames, fps, *, events=None, target=""):
         sheet.paste(images[key][0], (side * i, 0))
     sheet.save(work / "cursor.png")
 
-    def previous(seq, t, default):
-        i = bisect_right(seq, t, key=lambda e: e[0])
-        return seq[i - 1][1:] if i else default
+    def previous(seq, default):
+        # Samples are visited in increasing time order. Consume each event once.
+        index = 0
+        value = default
+        for n in range(frames):
+            t = n / fps
+            while index < len(seq) and seq[index][0] <= t:
+                value = seq[index][1:]
+                index += 1
+            yield value
 
     last = None
     lines = []
-    for n in range(frames):
+    columns = {key: i * side for i, key in enumerate(ids)}
+    samples = zip(
+        previous(pos, (-20000, -20000)),
+        previous(changes, (ids[0],)),
+        previous(alpha, (1,)),
+        strict=True,
+    )
+    for n, ((x, y), (key,), (opacity,)) in enumerate(samples):
         t = n / fps
-        x, y = previous(pos, t, (-20000, -20000))
-        (key,) = previous(changes, t, (ids[0],))
-        (opacity,) = previous(alpha, t, (1,))
         _, dx, dy = images[key]
         point = (
-            side * (ids.index(key) if opacity > 0.01 else len(ids)),
+            columns[key] if opacity > 0.01 else side * len(ids),
             x - ox - dx,
             y - oy - dy,
         )

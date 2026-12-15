@@ -1,7 +1,7 @@
 import { txt as tr } from "./i18n";
 import { keys, mac } from "./platform";
 import { useTranslation } from "react-i18next";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AudioLines,
   LockKeyhole,
@@ -12,6 +12,8 @@ import {
   Redo2,
   Undo2,
 } from "lucide-react";
+import { visibleTiles } from "./overview";
+import { useOverview, type Thumbnail } from "./useOverview";
 import { peak } from "./waveform";
 import { recordingPosition, mediaBase, type RecordingMap } from "./recording";
 import {
@@ -27,6 +29,12 @@ type Props = {
   linked: boolean;
   mapping?: RecordingMap;
   recordings?: number;
+  firstPicture: boolean;
+  opening: boolean;
+  loadError: string;
+  retryOpen: () => void;
+  onPaint: (ok: boolean) => void;
+  onLoadFailure: (error: string) => void;
   fitKey: number;
   range: Range | null;
   setRange: (value: Range | null) => void;
@@ -51,6 +59,7 @@ function paint(
   canvas: HTMLCanvasElement,
   p: Props,
   strips: HTMLImageElement[],
+  overview: Map<string, Thumbnail> | undefined,
   width: number,
   scroll: number,
 ) {
@@ -106,7 +115,7 @@ function paint(
     g.fillStyle = dark ? "#2c3745" : "#dce4ef";
     g.fillRect(x0, ruler, x1 - x0, video);
     const tile = (video * 16) / 9;
-    if (strips.length) {
+    if (tile > 0 && (strips.length || overview)) {
       for (let k = Math.floor((x0 - x) / tile); x + k * tile < x1; k++) {
         const sx = x + k * tile;
         const raw = Math.min(
@@ -115,10 +124,25 @@ function paint(
         );
         const pos = recordingPosition(p.mapping, raw);
         const strip = strips[pos.slot];
-        if (!strip?.naturalWidth) continue;
-        const n = Math.max(0, Math.floor(pos.frame / fps / 4));
+        const index = Math.max(0, Math.floor(pos.frame / fps / 4));
+        let thumb = overview?.get(pos.slot + "/" + index);
+        // A zoom can expose a new tile before its sample arrives. Keep the
+        // nearest available still from the same recording during that request.
+        if (!thumb && !strip && overview && !p.opening) {
+          let distance = Infinity;
+          for (const [id, value] of overview) {
+            const [slot, n] = id.split("/").map(Number);
+            if (slot === pos.slot && Math.abs(n - index) < distance) {
+              thumb = value;
+              distance = Math.abs(n - index);
+            }
+          }
+        }
+        const image = thumb?.sheet ?? strip;
+        if (!image?.width) continue;
+        const n = thumb?.index ?? index;
         g.drawImage(
-          strip,
+          image,
           (n % 12) * 176,
           Math.floor(n / 12) * 99,
           176,
@@ -283,24 +307,55 @@ export function Timeline(p: Props) {
   const follow = useRef(true);
   const lastActive = useRef(p.active);
   const [dragging, setDragging] = useState(false);
+  const allLoaded = strips.filter(Boolean).length === (p.recordings ?? 1);
+  const samples = useMemo(
+    () =>
+      allLoaded
+        ? []
+        : visibleTiles(seq, p.mapping, fps, width, scroll, viewport, height),
+    [allLoaded, seq, p.mapping, fps, width, scroll, viewport, height],
+  );
+  const overview = useOverview(p.job, samples, p.opening, allLoaded);
+  const canDraw =
+    overview.complete && !overview.error && p.wave.length > 0 && p.firstPicture;
+  useEffect(() => {
+    if (overview.error && p.opening) p.onLoadFailure("thumbnailError");
+  }, [overview.error, p.opening, p.onLoadFailure]);
 
   useEffect(() => {
-    setStrips([]);
-    const images = Array.from({ length: p.recordings ?? 1 }, (_, i) => {
-      const img = new Image();
-      img.onload = () =>
+    if (p.opening) return;
+    let cancelled = false;
+    let loading: HTMLImageElement | undefined;
+    const count = p.recordings ?? 1;
+    // Limit work in flight. A tab switch must not leave a queue of old thumbnail
+    // requests holding the browser's connections to the local media server.
+    function next(i: number) {
+      if (cancelled || i >= count) return;
+      const img = (loading = new Image());
+      img.fetchPriority = "low";
+      img.onload = () => {
+        if (cancelled) return;
         setStrips((old) => {
-          const next = old.slice();
-          next[i] = img;
-          return next;
+          const result = old.slice();
+          result[i] = img;
+          return result;
         });
+        next(i + 1);
+      };
+      img.onerror = () => next(i + 1);
       img.src = mediaBase("/" + p.job + "/", i, !!p.recordings) + "strip";
-      return img;
-    });
+    }
+    const timer = window.setTimeout(() => next(0), 100);
     return () => {
-      for (const img of images) img.onload = null;
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (loading) {
+        loading.onload = null;
+        loading.onerror = null;
+        loading.removeAttribute("src");
+      }
     };
-  }, [p.job, p.recordings]);
+  }, [p.job, p.recordings, p.opening]);
   useLayoutEffect(() => {
     const canvas = ruler.current!;
     const obs = new ResizeObserver(() => {
@@ -347,8 +402,35 @@ export function Timeline(p: Props) {
     // A manual pan must not seek the video or snap back to a paused playhead.
   }, [frame, playing, p.active, seq]);
   useLayoutEffect(() => {
-    paint(ruler.current!, p, strips, width, scroll);
+    if (p.opening && !canDraw) {
+      p.onPaint(false);
+      return;
+    }
+    const canvas = ruler.current!;
+    if (
+      !canvas.clientWidth ||
+      !canvas.clientHeight ||
+      viewport !== canvas.clientWidth ||
+      height !== canvas.clientHeight
+    ) {
+      if (p.opening) p.onPaint(false);
+      return;
+    }
+    paint(
+      canvas,
+      p,
+      strips,
+      allLoaded ? undefined : overview.images,
+      width,
+      scroll,
+    );
+    if (p.opening && canDraw) p.onPaint(true);
   }, [
+    p.opening,
+    canDraw,
+    overview.revision,
+    allLoaded,
+    p.onPaint,
     strips,
     width,
     scroll,
@@ -575,8 +657,39 @@ export function Timeline(p: Props) {
     ["建议试听", seq.markers.filter((m) => m.listen).length, "listenKey"],
   ] as const;
   return (
-    <section className="timeline">
-      <div className="tools">
+    <section className="timeline" aria-busy={p.opening && !p.loadError}>
+      {p.opening && (
+        <div className="timeline-loading">
+          {p.loadError ? (
+            <div role="alert">
+              {tr(p.loadError)}{" "}
+              <button className="primary" onClick={p.retryOpen}>
+                {tr("errorRetry")}
+              </button>
+            </div>
+          ) : (
+            <div role="status">
+              <span>
+                {tr(
+                  !p.wave.length
+                    ? "wave"
+                    : !overview.complete
+                      ? "loadingThumbs"
+                      : "display",
+                )}
+              </span>
+              <div
+                className="cc-meter"
+                role="progressbar"
+                aria-label={tr("display")}
+              >
+                <i />
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="tools" inert={p.opening}>
         <h2>{tr("时间线")}</h2>
         <span className="count counts">
           <b>
@@ -680,7 +793,7 @@ export function Timeline(p: Props) {
           {tr("适应窗口")}
         </button>
       </div>
-      <div className="lanes">
+      <div className="lanes" inert={p.opening}>
         <div className="labels">
           <span className="markerLabel">{tr("复核项")}</span>
           <span>
@@ -689,7 +802,9 @@ export function Timeline(p: Props) {
           </span>
           <span>
             <AudioLines />
-            {tr("人声")}
+            <span title={tr(!p.wave.length ? "wave" : "人声")}>
+              {tr(!p.wave.length ? "wavePending" : "人声")}
+            </span>
           </span>
         </div>
         <div className="tracks" ref={tracks}>
@@ -736,6 +851,7 @@ export function Timeline(p: Props) {
             <canvas
               ref={ruler}
               title={tr("拖动视频或波形选择片段，拖动标尺或红线定位")}
+              aria-busy={p.opening}
               role="slider"
               tabIndex={0}
               aria-label={tr("成片播放头")}

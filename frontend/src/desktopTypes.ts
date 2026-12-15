@@ -9,6 +9,7 @@ export type Command = {
 export type BarProps = {
   job: string;
   jobs: Job[];
+  switchJob: (id: string) => void;
   project?: ReturnType<typeof useProject>;
   tasks: ReturnType<typeof useTasks>;
   commands: Record<string, Command>;

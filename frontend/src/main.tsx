@@ -66,6 +66,7 @@ import { keys } from "./platform";
 import { AutoEditDialog } from "./AutoEditDialog";
 import { Toolbar } from "./Toolbar";
 import { useTasks, type TaskController } from "./useTasks";
+import { openingTarget } from "./overview";
 import { useProject } from "./useProject";
 
 const path = "/";
@@ -76,23 +77,79 @@ function App() {
     [issue, setIssue] = useState("");
   const [notice, setNotice] = useState("");
   const { i18n } = useTranslation();
-  async function refresh(message: string) {
+  const requestId = useRef(0);
+  const [opening, setOpening] = useState(false);
+  const [session, setSession] = useState(0);
+  const [openingError, setOpeningError] = useState("");
+  const [openingId, setOpeningId] = useState("");
+  const [opened, setOpened] = useState<import("./useTasks").Task>();
+  const started = useRef(0);
+  async function loadJob(id: string, message = "", switching = false) {
+    const stamp = ++requestId.current;
+    started.current = performance.now();
+    setOpened(undefined);
+    setOpeningId(id);
+    setOpeningError("");
+    setOpening(true);
     try {
-      const latest = await request<Data>("/" + job + "/data");
+      const latest = await request<Data>("/" + id + "/data");
+      if (stamp !== requestId.current) return;
+      if (switching) {
+        window.history.replaceState({}, "", "/?job=" + id);
+        void request<Job[]>("/jobs")
+          .then((items) => {
+            if (stamp === requestId.current) setJobs(items);
+          })
+          .catch(() => {});
+      }
+      setIssue("");
+      setSession(stamp);
+      setJob(id);
       setData(latest);
       setNotice(message);
     } catch (e) {
-      setIssue(errorText(e));
+      if (stamp === requestId.current) {
+        setOpening(false);
+        setOpeningError(errorText(e));
+        setIssue(errorText(e));
+      }
     }
   }
-  const tasks = useTasks((q) => {
+  const refresh = (message: string) => loadJob(job, message);
+  const switchJob = (id: string) => void loadJob(id, "", true);
+  const worker = useTasks((q) => {
     if (q.kind === "open" && q.job) {
-      if (q.job === job) location.reload();
-      else location.href = "/?job=" + q.job;
+      switchJob(q.job);
     }
     if (q.kind === "edit" && q.job === job)
       void refresh(q.disk?.error ? errorText(q.disk.error) : t("finished"));
   });
+  const retryOpen = () => void loadJob(openingId, "", true);
+  const pendingOpen = (opening || !!openingError) && !worker.busy;
+  const tasks: TaskController = pendingOpen
+    ? {
+        ...worker,
+        task: {
+          kind: "open",
+          id: "display-" + requestId.current,
+          job: openingId,
+          state: openingError ? "failed" : "running",
+          step: "display",
+          elapsed: (performance.now() - started.current) / 1000,
+          name: jobs.find((j) => j.id === openingId)?.name,
+          percent: null,
+          cancellable: false,
+          error: openingError || undefined,
+        },
+        busy: opening,
+        retry: retryOpen,
+      }
+    : opened &&
+        !worker.busy &&
+        (!worker.task ||
+          (worker.task.kind === "open" && worker.task.state === "done"))
+      ? { ...worker, task: opened }
+      : worker;
   const [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [systemDark, setSystem] = useState(
     matchMedia("(prefers-color-scheme: dark)").matches,
@@ -113,15 +170,23 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     (async () => {
-      const all = await request<Job[]>("/jobs");
+      const requested = new URLSearchParams(location.search).get("job");
+      const list = request<Job[]>("/jobs");
+      if (requested && /^[a-f0-9]{16}$/.test(requested) && !requestId.current) {
+        void loadJob(requested);
+      }
+      const all = await list;
       setJobs(all);
       const id =
         all.find(
           (j) => j.id === new URLSearchParams(location.search).get("job"),
         )?.id ?? all[0]?.id;
       if (!id) return;
-      setJob(id);
-      setData(await request<Data>("/" + id + "/data"));
+      if (
+        !requestId.current ||
+        (requested && requested !== id && requestId.current === 1)
+      )
+        await loadJob(id);
     })()
       .catch((e) => setIssue(errorText(e)))
       .finally(() => setLoaded(true));
@@ -136,7 +201,7 @@ function App() {
     return (
       <>
         <Toolbar
-          {...{ job, jobs, theme, setTheme, tasks }}
+          {...{ job, jobs, switchJob, theme, setTheme, tasks }}
           pause={() => {}}
           duration={0}
           pending={0}
@@ -158,15 +223,47 @@ function App() {
     );
   return (
     <Editor
-      key={job + ":" + data.plan.revision}
-      {...{ job, jobs, data, dark, refresh, notice }}
+      key={job + ":" + session}
+      opening={opening && (session === requestId.current || openingId === job)}
+      loadError={openingId === job ? openingError : ""}
+      rendered={() => {
+        if (session === requestId.current) {
+          setOpening(false);
+          setOpened({
+            id: "visible-" + session,
+            kind: "open",
+            job,
+            name: data.plan.name,
+            state: "done",
+            step: "display",
+            percent: 100,
+            elapsed: (performance.now() - started.current) / 1000,
+            cancellable: false,
+          });
+          worker.show(false);
+        }
+      }}
+      failed={(msg) => {
+        if (session === requestId.current) {
+          setOpeningError(msg);
+          setOpening(false);
+        }
+      }}
+      retryOpen={retryOpen}
+      {...{ job, jobs, switchJob, data, dark, refresh, notice }}
       {...{ tasks, theme, setTheme }}
     />
   );
 }
 type Props = {
+  opening: boolean;
+  loadError: string;
+  rendered: () => void;
+  failed: (msg: string) => void;
+  retryOpen: () => void;
   job: string;
   jobs: Job[];
+  switchJob: (id: string) => void;
   data: Data;
   dark: boolean;
   tasks: TaskController;
@@ -177,9 +274,15 @@ type Props = {
 };
 type Mode = "成片" | "原录" | "选区" | "剪后试听";
 function Editor({
+  opening,
+  loadError,
+  rendered,
+  failed,
+  retryOpen,
   data,
   job,
   jobs,
+  switchJob,
   dark,
   tasks,
   theme,
@@ -189,18 +292,17 @@ function Editor({
 }: Props) {
   useTranslation();
   const url = path + job + "/",
-    { plan, wave, rows } = data,
+    { plan, rows } = data,
     { fps, frames } = plan;
+  const [jumpTo] = useState(() =>
+    openingTarget(
+      new URLSearchParams(location.search).get("cut"),
+      plan.cuts.length,
+    ),
+  );
+  const initialized = useRef(false);
   const [cuts, setCuts] = useState(plan.cuts),
-    [active, setActive] = useState(() => {
-      const index = Number(new URLSearchParams(location.search).get("cut")) - 1;
-      return Number.isInteger(index) && plan.cuts[index]
-        ? index
-        : Math.max(
-            0,
-            plan.cuts.findIndex((c) => c.review || c.end - c.start >= 2 * fps),
-          );
-    });
+    [active, setActive] = useState(jumpTo ?? 0);
   const [filter, setFilter] = useState("全部"),
     [mode, setMode] = useState<Mode>("成片");
   const [running, setRunning] = useState(false),
@@ -208,6 +310,61 @@ function Editor({
     [speed, setSpeed] = useState(1),
     [muted, setMuted] = useState(false);
   const [error, setError] = useState(data.disk.error || "");
+  const [firstPicture, setFirstPicture] = useState(false);
+  const [painted, setPainted] = useState(false);
+  const [loadFailure, setLoadFailure] = useState("");
+  const waiting = opening || !!loadError;
+  useEffect(() => {
+    if (!opening) return;
+    if (loadFailure) {
+      failed(loadFailure);
+      return;
+    }
+    if (!painted) return;
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(rendered);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [opening, painted, loadFailure]);
+  useEffect(() => {
+    if (!opening || painted) return;
+    const timer = window.setTimeout(
+      () => setLoadFailure("displayTimeout"),
+      60000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [opening, painted]);
+  function pictureReady(el: HTMLVideoElement) {
+    if (el === video.current && !el.seeking && el.readyState >= 2)
+      setFirstPicture(true);
+  }
+  const [wave, setWave] = useState(data.wave);
+  const [sprite, setSprite] = useState(false);
+  const [pointers, setPointers] = useState(data.pointers);
+  useEffect(() => {
+    if (!data.mediaCount) return;
+    const abort = new AbortController();
+    async function load<T>(name: string, done: (value: T) => void) {
+      try {
+        const response = await fetch(url + name, { signal: abort.signal });
+        if (!response.ok) throw Error((await response.json()).error);
+        const value = await response.json();
+        if (
+          name === "pointers" &&
+          (!Array.isArray(value) || value.length !== data.mediaCount)
+        )
+          throw Error("pointerError");
+        if (name === "wave" && (!Array.isArray(value) || !value.length))
+          throw Error("waveError");
+        if (!abort.signal.aborted) done(value);
+      } catch (e) {
+        if (!abort.signal.aborted) setLoadFailure(errorText(e));
+      }
+    }
+    void load<number[]>("wave", setWave);
+    void load<NonNullable<Data["pointers"]>>("pointers", setPointers);
+    return () => abort.abort();
+  }, [url, data]);
   const project = useProject(job, data, setError);
   const { rev, queue, failure, persist } = project;
   const reviewing =
@@ -257,11 +414,29 @@ function Editor({
     audioCache = useRef<{ key: string; url: string } | null>(null),
     buffer = useRef<Promise<ArrayBuffer> | null>(null);
   const mapping = plan.recordingMap;
-  const multi = !!data.pointers?.length;
+  const mediaCount = data.mediaCount || data.pointers?.length || 1;
+  const multi = mediaCount > 1;
   const mappedAudio = !!mapping && (mapping.length > 1 || mapping[0][1] !== 0);
   const player = useRecording(url, mapping, fps, multi);
   const { video, picture } = player;
-  const pointer = data.pointers?.[picture.slot] ?? data.pointer;
+  const pointer = pointers?.[picture.slot] ?? data.pointer;
+  useEffect(() => {
+    if (!pointer || !opening) return;
+    let alive = true;
+    const img = new Image();
+    img.src = mediaBase(url, picture.slot, multi) + "pointer";
+    img
+      .decode()
+      .then(() => {
+        if (alive) setSprite(true);
+      })
+      .catch(() => {
+        if (alive) setLoadFailure("pointerError");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pointer, url, picture.slot, multi, opening]);
   const mainSrc = url + (native ? "preview" : "video");
   const note = selected?.note?.replace(
     /^(删除成片选区 |Selected range )/,
@@ -325,6 +500,8 @@ function Editor({
     if (audio.current) {
       audio.current.onended = null;
       audio.current.pause();
+      audio.current.removeAttribute("src");
+      audio.current.load();
       audio.current = null;
     }
     setRunning(false);
@@ -370,11 +547,20 @@ function Editor({
     scrollToItem();
   }
   useLayoutEffect(() => {
+    if (!initialized.current) {
+      initialized.current = true;
+      seek(
+        jumpTo === null ? 0 : (seq.points[jumpTo] ?? 0),
+        false,
+        jumpTo === null,
+      );
+      return;
+    }
     const source = returnTo.current;
     returnTo.current = null;
     if (source !== null) seek(seq.output(source));
     else seek(seq.points[active] ?? 0, false, false);
-  }, [seq]);
+  }, [cuts]);
   useEffect(() => {
     scrollToItem();
   }, [active]);
@@ -383,13 +569,19 @@ function Editor({
     const i = upcoming(seq.points, visible, frame);
     if (i >= 0 && i !== active) setActive(i);
   }, [running, mode, frame, seq, visible, active, slot]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const surfaces = [player.primary.current, player.secondary.current];
+    return () => {
       halt();
+      for (const v of surfaces) {
+        if (!v) continue;
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      }
       if (audioCache.current) URL.revokeObjectURL(audioCache.current.url);
-    },
-    [],
-  );
+    };
+  }, []);
   function shuttle(dir: -1 | 1) {
     if (slot !== null && dir === 1) {
       if (!running) {
@@ -569,26 +761,29 @@ function Editor({
       if (useAudio) {
         setLoading(true);
         v.muted = true;
-        buffer.current ??= fetch(url + "audio").then((r) => {
-          if (!r.ok) throw Error("读取录音失败");
-          return r.arrayBuffer();
-        });
-        const recording = await buffer.current;
-        if (token !== id.current) return;
-        // Reuse the complete cut track across seeks. A local audition is bounded
-        // so its audio stops precisely even if the animation loop is throttled.
-        const spans = continuous
-          ? list.spans
-          : rawPreview
-            ? [[0, frames] as [number, number]]
+        if (!splice) {
+          // Let the media element use byte ranges instead of waiting for the entire WAV.
+          track = new Audio(url + "audio");
+        } else {
+          buffer.current ??= fetch(url + "audio").then((r) => {
+            if (!r.ok) throw Error("读取录音失败");
+            return r.arrayBuffer();
+          });
+          const recording = await buffer.current;
+          if (token !== id.current) return;
+          // Reuse the complete cut track across seeks. A local audition is bounded
+          // so its audio stops precisely even if the animation loop is throttled.
+          const spans = continuous
+            ? list.spans
             : playbackSpans(timeline, isCut ? first : 0, last);
-        const key = JSON.stringify(spans);
-        if (audioCache.current?.key !== key) {
-          const blob = spliceAudio(recording, fps, spans);
-          if (audioCache.current) URL.revokeObjectURL(audioCache.current.url);
-          audioCache.current = { key, url: URL.createObjectURL(blob) };
+          const key = JSON.stringify(spans);
+          if (audioCache.current?.key !== key) {
+            const blob = spliceAudio(recording, fps, spans);
+            if (audioCache.current) URL.revokeObjectURL(audioCache.current.url);
+            audioCache.current = { key, url: URL.createObjectURL(blob) };
+          }
+          track = new Audio(audioCache.current.url);
         }
-        track = new Audio(audioCache.current.url);
         audio.current = track;
         track.muted = muted;
         setPlaybackSpeed(track, playSpeed);
@@ -649,7 +844,7 @@ function Editor({
               }
             }
           }
-        } else if (pointer) player.follow(raw, playbackSrc, 0, () => {});
+        } else if (mapping) player.follow(raw, playbackSrc, 0, () => {});
 
         cursor.current = clamp(
           local || continuous ? seq.output(raw) : point,
@@ -669,7 +864,7 @@ function Editor({
     }
   }
   function commit(next: Cut[], record = true, index = active) {
-    if (reviewing) return;
+    if (waiting || reviewing) return;
     halt();
     setRange(null);
     if (next.some((c, i) => i > 0 && next[i - 1].end > c.start)) {
@@ -722,7 +917,8 @@ function Editor({
     );
   }
   function manualCut() {
-    if (!range || processing || reviewing || busy || failure.current) return;
+    if (waiting || !range || processing || reviewing || busy || failure.current)
+      return;
     try {
       const bounds = originalRange(seq, range);
       addEdits(
@@ -827,7 +1023,7 @@ function Editor({
     setBanner(t(locked ? "lockOn" : "lockOff"));
   }
   function history(back: boolean) {
-    if (reviewing) return;
+    if (waiting || reviewing) return;
     const src = back ? undo : redo,
       dst = back ? redo : undo;
     const next = src.current.pop();
@@ -860,6 +1056,7 @@ function Editor({
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        waiting ||
         document.querySelector(
           '.reviewDialog, [role="menu"], [role="dialog"]',
         ) ||
@@ -942,6 +1139,7 @@ function Editor({
     setShowReview(true);
   };
   const editDisabled =
+    waiting ||
     busy ||
     processing ||
     project.saving ||
@@ -1004,7 +1202,17 @@ function Editor({
   return (
     <>
       <Toolbar
-        {...{ job, jobs, theme, setTheme, tasks, project, commands, pending }}
+        {...{
+          job,
+          jobs,
+          switchJob,
+          theme,
+          setTheme,
+          tasks,
+          project,
+          commands,
+          pending,
+        }}
         pause={halt}
         duration={seq.total}
       />
@@ -1087,26 +1295,38 @@ function Editor({
           submit={submitRange}
         />
       )}
-      <main className={sidebar ? "" : "cc-wide"}>
+      <main inert={waiting} className={sidebar ? "" : "cc-wide"}>
         <section className="monitor">
           <div className="screen">
             <video
               ref={player.primary}
+              onLoadedData={(e) => pictureReady(e.currentTarget)}
+              onSeeked={(e) => pictureReady(e.currentTarget)}
               className={player.second ? "standby" : ""}
-              preload="auto"
+              preload="metadata"
               playsInline
               onClick={() => start()}
-              onError={() => setError("无法加载预览视频，请检查素材。")}
+              onError={() =>
+                (opening ? setLoadFailure : setError)(
+                  "无法加载预览视频，请检查素材。",
+                )
+              }
             />
             {multi && (
               <video
                 ref={player.secondary}
+                onLoadedData={(e) => pictureReady(e.currentTarget)}
+                onSeeked={(e) => pictureReady(e.currentTarget)}
                 className={player.second ? "" : "standby"}
                 muted
-                preload="auto"
+                preload="metadata"
                 playsInline
                 onClick={() => start()}
-                onError={() => setError("无法加载预览视频，请检查素材。")}
+                onError={() =>
+                  (opening ? setLoadFailure : setError)(
+                    "无法加载预览视频，请检查素材。",
+                  )
+                }
               />
             )}
             {pointer && (
@@ -1499,7 +1719,16 @@ function Editor({
         {...{
           job,
           mapping,
-          recordings: data.pointers?.length,
+          firstPicture:
+            firstPicture &&
+            (!data.mediaCount || !!pointers) &&
+            (!pointer || sprite),
+          opening: waiting,
+          onPaint: setPainted,
+          onLoadFailure: setLoadFailure,
+          loadError,
+          retryOpen,
+          recordings: multi ? mediaCount : undefined,
           seq,
           fps,
           wave,

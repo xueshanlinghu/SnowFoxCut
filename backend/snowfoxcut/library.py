@@ -33,7 +33,7 @@ def probe(path):
                 "-v",
                 "error",
                 "-show_entries",
-                "stream=index,codec_type,codec_name:format=duration",
+                "stream=index,codec_type,codec_name,pix_fmt,start_time,duration,profile:format=duration",
                 "-of",
                 "json",
                 str(path),
@@ -43,6 +43,7 @@ def probe(path):
     )
     return {
         "path": str(path),
+        "streams": data["streams"],
         "duration": float(data["format"].get("duration", 0)),
         "audio": [s["index"] for s in data["streams"] if s["codec_type"] == "audio"],
         "video": any(s["codec_type"] == "video" for s in data["streams"]),

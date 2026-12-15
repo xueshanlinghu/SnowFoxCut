@@ -14,14 +14,17 @@ from urllib.parse import urlsplit
 from . import (
     PACKAGE_DIR,
     __version__,
+    background,
     cam,
     codex,
     environment,
     operations,
+    progressive,
     settings,
     usage,
+    workspace,
 )
-from .filmstrip import strip
+from .filmstrip import overview, strip
 from .library import LOCAL, save
 from .protection import ensure_preserved, load_plan
 from .quick_preview import media_folder, recordings
@@ -53,7 +56,16 @@ def public(plan):
         **{
             k: v
             for k, v in plan.items()
-            if k not in ("template", "proxy", "source", "version", "parts", "clicks")
+            if k
+            not in (
+                "template",
+                "proxy",
+                "source",
+                "version",
+                "parts",
+                "clicks",
+                "mediaLimits",
+            )
         },
     }
 
@@ -230,8 +242,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def serve_file(self, path):
-        n = path.stat().st_size
+    def serve_file(self, path, mime=None, stream=None, limit=None):
+        n = stream.size if stream else path.stat().st_size
+        if limit is not None:
+            n = min(n, limit)
         start, end = 0, n - 1
         r = self.headers.get("Range")
         if r:
@@ -245,14 +259,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(206 if r else 200)
         self.send_header(
             "Content-Type",
-            mimetypes.guess_type(str(path))[0] or "application/octet-stream",
+            mime or mimetypes.guess_type(str(path))[0] or "application/octet-stream",
         )
         self.send_header("Accept-Ranges", "bytes")
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store" if mime else "no-cache")
         self.send_header("Content-Length", str(end - start + 1))
         if r:
             self.send_header("Content-Range", f"bytes {start}-{end}/{n}")
         self.end_headers()
+        if stream:
+            while start <= end:
+                block = stream.read(start, min(end - start + 1, progressive.CHUNK))
+                if not block:
+                    break
+                self.wfile.write(block)
+                start += len(block)
+            return
         with path.open("rb") as f:
             f.seek(start)
             while start <= end:
@@ -304,7 +326,9 @@ class Handler(BaseHTTPRequestHandler):
                     ]
                 )
             if path == "/task":
-                return self.reply(worker.get())
+                return self.reply(
+                    worker.get(urlsplit(self.path).query.removeprefix("wait="))
+                )
         elif path == "/settings":
             return self.reply(settings.update(read_request(self, 65536)))
         elif path == "/agent-test":
@@ -330,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
             worker.cancel(read_request(self, 4096)["id"])
             return self.reply(worker.get())
         media = re.fullmatch(
-            r"/([a-f0-9]{16})/media/([0-9]{1,6})/(video|pointer|strip)", path
+            r"/([a-f0-9]{16})/(?:media/([0-9]{1,6})/)?(video|pointer|strip)", path
         )
         if not post and media:
             job, number, kind = media.groups()
@@ -339,24 +363,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(404)
             plan = load(folder / "edit.json")
             slots = recordings(plan["parts"]) if plan.get("recordingMap") else []
-            slot = int(number)
-            if slot >= len(slots):
+            slot = int(number or 0)
+            if number and slot >= len(slots):
                 return self.send_error(404)
             work = media_folder(folder, slot)
-            if kind == "strip":
-                frames = max(
+            direct = plan.get("direct")
+            src = (
+                background.recording(folder, plan, slot)
+                if direct
+                else work / "source.mp4"
+            )
+            if kind == "video":
+                # Do not send the trailing Camtasia event and metadata boxes.
+                limit = plan["mediaLimits"][slot] if plan.get("mediaLimits") else None
+                return self.serve_file(
+                    src, "video/mp4" if direct else None, limit=limit
+                )
+            if kind == "pointer":
+                background.wait(folder, plan, "pointer")
+                return self.serve_file(work / "cursor.png")
+            work.mkdir(exist_ok=True)
+            frames = (
+                max(
                     p["sourceFrames"]
                     for p in plan["parts"]
                     if p["path"] == slots[slot][0]
                 )
-                with strip_lock:
-                    file = strip(work, frames, plan["fps"])
-                return self.serve_file(file)
-            return self.serve_file(
-                work / ("cursor.png" if kind == "pointer" else "source.mp4")
+                if slots
+                else plan["frames"]
             )
+            with strip_lock:
+                file = strip(work, frames, plan["fps"], source=src)
+            return self.serve_file(file)
         m = re.fullmatch(
-            r"/([a-f0-9]{16})/(data|video|audio|pointer|strip|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
+            r"/([a-f0-9]{16})/(data|overview|audio|wave|pointers|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
             path,
         )
         if not m:
@@ -365,21 +405,37 @@ class Handler(BaseHTTPRequestHandler):
         folder = JOBS / job
         if not (folder / "edit.json").is_file():
             return self.send_error(404)
+        if post and action == "overview":
+            tiles = read_request(self, 16384).get("tiles")
+            return self.serve_file(overview(folder, load(folder / "edit.json"), tiles))
         if not post:
             if action == "usage":
                 return self.reply(usage.totals(folder))
             if action == "review":
                 return self.reply(get_review(job, folder))
-            if action == "pointer":
-                return self.serve_file(folder / "cursor.png")
-            if action == "strip":
-                with strip_lock:
-                    file = strip(folder)
-                return self.serve_file(file)
+            if action in ("wave", "pointers"):
+                plan = load(folder / "edit.json")
+                if not plan.get("direct"):
+                    return self.send_error(404)
+                if action == "wave":
+                    background.wait(folder, plan, "audio")
+                    return self.serve_file(folder / "wave.json")
+                background.wait(folder, plan, "pointer")
+                return self.reply(
+                    [
+                        load(media_folder(folder, i) / "pointer.json")
+                        for i in range(len(recordings(plan["parts"])))
+                    ]
+                )
             if action == "preview":
                 return self.serve_file(folder / "preview.mp4")
             if action == "audio":
                 audio = folder / "voice.wav"
+                if not audio.exists() and (folder / "recording.json").exists():
+                    stream = progressive.current(folder)
+                    if stream:
+                        return self.serve_file(audio, "audio/wav", stream)
+                    background.ensure_voice(folder)
                 with lock:
                     if not audio.exists() and (folder / "recording.json").exists():
                         raise ValueError("工程音轨缺失，请重新打开工程")
@@ -405,18 +461,19 @@ class Handler(BaseHTTPRequestHandler):
                         )
                         part.replace(audio)
                 return self.serve_file(audio)
-            if action == "video":
-                return self.serve_file(folder / "source.mp4")
             if action == "rendered":
                 return self.serve_file(Path(load(folder / "last-render.json")["path"]))
             if action == "data":
                 plan = load_plan(folder)
+                direct = plan.get("direct")
+                if direct:
+                    background.start(folder, plan)
                 pointers = (
                     [
                         load(media_folder(folder, i) / "pointer.json")
                         for i in range(len(recordings(plan["parts"])))
                     ]
-                    if plan.get("recordingMap")
+                    if plan.get("recordingMap") and not direct
                     else []
                 )
                 return self.reply(
@@ -427,7 +484,8 @@ class Handler(BaseHTTPRequestHandler):
                         "disk": operations.disk_state(folder, plan),
                         "selectionTypes": TYPES,
                         "initial": load(folder / "initial.json")["cuts"],
-                        "wave": load(folder / "wave.json"),
+                        "wave": [] if direct else load(folder / "wave.json"),
+                        "mediaCount": len(recordings(plan["parts"])) if direct else 0,
                         "rows": load(folder / "asr.json"),
                         "rendered": load(folder / "preview.json")
                         if (folder / "preview.mp4").exists()
@@ -444,7 +502,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("工程已更新，请刷新后重选。")
             if plan.get("linked"):
                 cam.guard(folder, plan)
+            background.wait(folder, plan, "audio")
             with settings.using(settings.read()):
+                if plan.get("direct"):
+                    plan = {
+                        **plan,
+                        "clicks": workspace.click_times(plan["parts"], plan["fps"]),
+                    }
                 result = analyze(folder, plan, data)
             if load(folder / "edit.json")["revision"] != plan["revision"]:
                 raise ValueError("复核期间工程有更改，未自动剪切。")

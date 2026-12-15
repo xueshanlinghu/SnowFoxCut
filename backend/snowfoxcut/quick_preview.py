@@ -25,6 +25,8 @@ def media_folder(folder, slot):
 
 
 def ready(folder, plan):
+    if plan.get("direct"):
+        return True
     if not plan.get("recordingMap"):
         return True
     return (folder / "voice.wav").is_file() and all(
@@ -34,7 +36,7 @@ def ready(folder, plan):
     )
 
 
-def validate(parts, fps):
+def validate(parts, fps, inspected=None):
     if fps != 30:
         raise ValueError("目前只处理 30 fps 工程")
     required = {}
@@ -42,7 +44,11 @@ def validate(parts, fps):
         required[p["path"]] = max(required.get(p["path"], 0), p["offset"] + p["frames"])
     try:
         for path, end in required.items():
-            check_streams(path, (end - 1) / fps)
+            metadata = inspected.get(Path(path), {}) if inspected else {}
+            if "streams" in metadata:
+                validate_streams(metadata["streams"], (end - 1) / fps)
+            else:
+                check_streams(path, (end - 1) / fps)
     except (
         KeyError,
         TypeError,
@@ -69,6 +75,10 @@ def check_streams(path, required):
             timeout=30,
         )
     )["streams"]
+    validate_streams(streams, required)
+
+
+def validate_streams(streams, required):
     videos = [s for s in streams if s["codec_type"] == "video"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
     if len(videos) != 1 or len(audio) != 1:
@@ -212,6 +222,14 @@ def project_audio(parts, fps, folder, task):
             audio.unlink()
 
 
+def mapping(parts):
+    slots = {key: i for i, key in enumerate(recordings(parts))}
+    spans = [
+        [p["at"], p["offset"], p["frames"], slots[p["path"], p["scale"]]] for p in parts
+    ]
+    return spans if len(slots) > 1 else [span[:3] for span in spans]
+
+
 def prepare(parts, fps, folder, jobs, task):
     """Keep each original video clock. The waveform and voice track share project time."""
     slots = {key: i for i, key in enumerate(recordings(parts))}
@@ -232,15 +250,11 @@ def prepare(parts, fps, folder, jobs, task):
                 sections(src), scale, work, frames[path], fps, events=events
             )
             save(work / "pointer.json", {"size": size, "events": events})
-        spans = [
-            [p["at"], p["offset"], p["frames"], slots[p["path"], p["scale"]]]
-            for p in parts
-        ]
         project_audio(parts, fps, folder, task)
         with wave.open(str(folder / "voice.wav"), "rb") as audio:
             if audio.getnframes() != sum(p["frames"] for p in parts) * (44100 // fps):
                 raise ValueError("预览音轨与工程长度不符")
-        return spans if len(slots) > 1 else [span[:3] for span in spans]
+        return mapping(parts)
     except (OSError, KeyError, subprocess.SubprocessError, wave.Error, EOFError) as exc:
         task.check()
         raise ValueError("预览准备失败，请检查录屏文件和可用空间。") from exc

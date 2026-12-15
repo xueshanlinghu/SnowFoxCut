@@ -50,7 +50,10 @@ export function useTasks(onFinish: (t: Task) => void) {
       seen.current = "";
       sessionStorage.removeItem("snowfoxcut.task");
       if (own) {
-        if (t.state === "done") finish.current(t);
+        if (t.state === "done") {
+          if (t.kind === "open") show(false);
+          finish.current(t);
+        }
         if (t.state === "failed" || t.disk?.error) show(true);
       } else if (t.state === "running") retry.current = undefined;
     }
@@ -70,7 +73,7 @@ export function useTasks(onFinish: (t: Task) => void) {
     try {
       const t = await request<Task>(endpoint, body);
       accept(t, true);
-      show(t.kind !== "download");
+      show(t.kind !== "download" && !(t.kind === "open" && t.state === "done"));
     } catch (e) {
       fail(errorText(e));
     } finally {
@@ -85,9 +88,15 @@ export function useTasks(onFinish: (t: Task) => void) {
       let next = 3000;
       try {
         const seenAtRequest = seen.current;
-        const t = await request<Task>("/task");
+        const opening =
+          task?.kind === "open" &&
+          task.state === "running" &&
+          seenAtRequest === task.id;
+        const t = await request<Task>(
+          opening ? "/task?wait=" + task.id : "/task",
+        );
         if (active && !pending.current && seenAtRequest === seen.current) {
-          if (t.state === "running") next = 550;
+          if (t.state === "running") next = opening ? 0 : 550;
           accept(t);
         }
       } catch (e) {

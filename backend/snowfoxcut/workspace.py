@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import cam, quick_preview, settings
+from . import background, cam, quick_preview, settings
 from .detect import detect
 from .library import save
 from .media import HZ, envelope, pause_words, pcm, timeline_audio, transcribe
@@ -34,21 +34,30 @@ def open_project(path, jobs, task, *, fresh=False):
             plan = json.loads((folder / "edit.json").read_bytes())
             if link["media"] != cam.media_stamps(plan["parts"]):
                 continue
-            if not all(
-                (folder / n).is_file()
-                for n in ("source.mp4", "asr.json", "wave.json", "initial.json")
-            ):
+            needed = ["asr.json", "initial.json"]
+            if not plan.get("direct"):
+                needed += ["source.mp4", "wave.json"]
+            if not all((folder / name).is_file() for name in needed):
                 continue
             if not quick_preview.ready(folder, plan):
                 continue
             cam.guard(folder, plan)
             task.commit()
             (folder / "edit.json").touch()
+            background.start(folder, plan)
             return {"job": folder.name}
-    _, parts, fps = inspect_sources(path, timeline=True)
-    quick_preview.validate(parts, fps)
+    inspected = {}
+    _, parts, fps = inspect_sources(path, timeline=True, inspected=inspected)
+    quick_preview.validate(parts, fps, inspected)
     stamps = cam.media_stamps(parts)
-    version = version_of(path, parts)
+    direct = all(info.get("videoBytes") for info in inspected.values())
+    # Linked projects are guarded by the project digest and source stat snapshots.
+    # Full content hashes remain mandatory for standalone exports.
+    version = (
+        hashlib.sha256(raw + json.dumps(stamps, sort_keys=True).encode()).hexdigest()
+        if direct
+        else version_of(path, parts)
+    )
     key = hashlib.sha256((str(path) + version).encode()).hexdigest()[:16]
     if fresh or (jobs / key).exists():
         key = task.data["id"][:16]
@@ -59,7 +68,7 @@ def open_project(path, jobs, task, *, fresh=False):
     plan = {
         "name": path.stem,
         "parts": parts,
-        "clicks": click_times(parts, fps),
+        "clicks": [] if direct else click_times(parts, fps),
         "source": parts[0]["path"],
         "template": str(path),
         "proxy": str(dest / "source.mp4"),
@@ -84,17 +93,29 @@ def open_project(path, jobs, task, *, fresh=False):
         if backup:
             link.update(backup=str(backup), backupHash=cam.digest(backup.read_bytes()))
         save(folder / "link.json", link)
-        plan["recordingMap"] = quick_preview.prepare(parts, fps, folder, jobs, task)
-        audio = pcm(*timeline_audio(folder))
-        if abs(len(audio) / HZ - frames / fps) > 0.08:
-            raise ValueError("预览长度与工程不一致")
-        save(folder / "wave.json", envelope(audio).round().astype(int).tolist())
+        if direct:
+            task.report("preview")
+            plan["direct"] = True
+            plan["recordingMap"] = quick_preview.mapping(parts)
+            plan["proxy"] = plan["source"]
+            plan["mediaLimits"] = [
+                inspected[Path(src)]["videoBytes"]
+                for src, _ in quick_preview.recordings(parts)
+            ]
+            save(folder / "recording.json", {"direct": True})
+        else:
+            plan["recordingMap"] = quick_preview.prepare(parts, fps, folder, jobs, task)
+            audio = pcm(*timeline_audio(folder))
+            if abs(len(audio) / HZ - frames / fps) > 0.08:
+                raise ValueError("预览长度与工程不一致")
+            save(folder / "wave.json", envelope(audio).round().astype(int).tolist())
         save(folder / "asr.json", [])
         for file in ["saved", "initial", "edit"]:
             save(folder / (file + ".json"), plan)
         cam.guard(folder, plan)
         task.commit()
         folder.rename(dest)
+    background.start(dest, plan)
     return {"job": key}
 
 
@@ -102,6 +123,12 @@ def prepare_review(folder, plan, task):
     """Defer transcription and local detection until explicit Auto edit."""
     if plan.get("linked"):
         cam.guard(folder, plan)
+    if plan.get("direct"):
+        task.report("wave")
+        background.ensure_audio(folder, task)
+        background.wait(folder, plan, "pointer", task)
+        task.check()
+        plan = {**plan, "clicks": click_times(plan["parts"], plan["fps"])}
     previous = plan.get(
         "detection",
         settings.detection(settings.BASE),

@@ -459,7 +459,30 @@ h3 {
 .decision button.primary {
   border: 0;
 }
+.timeline-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+.timeline-loading .cc-meter {
+  width: min(240px, 65vw);
+  margin: 12px auto 0;
+}
+.timeline-loading button {
+  margin-left: 12px;
+}
+.timeline:has(.timeline-loading) > .lanes,
+.timeline:has(.timeline-loading) > .tools {
+  visibility: hidden;
+}
 .timeline {
+  position: relative;
   border-top: 1px solid var(--line);
   display: grid;
   grid-template-rows: 54px minmax(0, 1fr);

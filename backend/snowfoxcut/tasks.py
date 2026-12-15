@@ -16,6 +16,7 @@ class Cancelled(Exception):
 class Task:
     def __init__(self, kind, job=None):
         self._lock = threading.RLock()
+        self.finished = threading.Event()
         self._cancel = False
         self._process = None
         self._frozen = False
@@ -100,6 +101,7 @@ class Task:
             )
             if state == "done":
                 self.data.update(percent=100)
+            self.finished.set()
 
 
 def stop(child):
@@ -117,9 +119,14 @@ class Worker:
         self._lock = threading.Lock()
         self.current = None
 
-    def get(self):
+    def get(self, wait_for=None):
         with self._lock:
-            return self.current.snapshot() if self.current else {"state": "idle"}
+            task = self.current
+        if not task:
+            return {"state": "idle"}
+        if wait_for == task.data["id"] and task.data["kind"] == "open":
+            task.finished.wait(0.45)
+        return task.snapshot()
 
     def submit(self, kind, job, work):
         with self._lock:

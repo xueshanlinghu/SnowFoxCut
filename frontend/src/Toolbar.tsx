@@ -30,6 +30,7 @@ export function Toolbar({
   project: p,
   job,
   jobs,
+  switchJob,
   tasks,
   commands,
   theme,
@@ -93,10 +94,7 @@ export function Toolbar({
     void transition(() => void tasks.submit("/open", { folder }));
   }
   function switchTo(id: string) {
-    if (id !== job)
-      void transition(() => {
-        location.href = "/?job=" + id;
-      });
+    if (id !== job) void transition(() => switchJob(id));
   }
   function reveal(target: string) {
     request(base + "reveal", { target }).catch((e) => tasks.fail(errorText(e)));

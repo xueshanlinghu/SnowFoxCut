@@ -3,16 +3,35 @@
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 
+from . import trec_index
 from .cursor import events, sections
 from .library import probe
 from .media import HZ, pcm
 
 
-def inspect_sources(path, full=False, *, timeline=False):
+def local_recording(path, item):
+    src = path.parent / re.split(r"[/\\]", item["src"])[-1]
+    if (
+        src.suffix.lower() != ".trec"
+        or not src.is_file()
+        or src.resolve().parent != path.parent
+    ):
+        raise ValueError("工程目录内缺少原录")
+    if src.is_symlink():
+        raise ValueError("请将原录放在工程目录中")
+    return src
+
+
+def media_probe(path):
+    return trec_index.inspect(path) or probe(path)
+
+
+def inspect_sources(path, full=False, *, timeline=False, inspected=None):
     if path.is_dir():
         candidates = list(path.glob("*.tscproj"))
         if len(candidates) != 1:
@@ -39,7 +58,18 @@ def inspect_sources(path, full=False, *, timeline=False):
         raise ValueError("多素材项目保留工程顺序，不能还原整段原录")
     if not full and not timeline and len(sources) != len(clips):
         raise ValueError("请提供每份录制仅使用一次的连续工程")
-    media_info = {}
+    media_info = {} if inspected is None else inspected
+    files = {}
+    if timeline:
+        # Resolve each unique local recording once, even in a heavily cut project.
+        for clip in clips:
+            sid = clip.get("video", {}).get("src") if clip.get("video") else None
+            if sid in sources and sid not in files:
+                files[sid] = local_recording(path, sources[sid])
+        paths = list(dict.fromkeys(files.values()))
+        if len(paths) > 1:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                media_info.update(zip(paths, pool.map(media_probe, paths), strict=True))
     parts = []
     at = 0
     seen = set()
@@ -75,17 +105,9 @@ def inspect_sources(path, full=False, *, timeline=False):
             raise ValueError("素材重复、重叠或时间线存在空隙")
         seen.add(sid)
         item = sources[sid]
-        src = path.parent / re.split(r"[/\\]", item["src"])[-1]
-        if (
-            src.suffix.lower() != ".trec"
-            or not src.is_file()
-            or src.resolve().parent != path.parent
-        ):
-            raise ValueError("工程目录内缺少原录")
-        if src.is_symlink():
-            raise ValueError("请将原录放在工程目录中")
+        src = files[sid] if timeline else local_recording(path, item)
         if src not in media_info:
-            media_info[src] = probe(src)
+            media_info[src] = media_probe(src) if timeline else probe(src)
         info = media_info[src]
         if not info["video"] or len(info["audio"]) != 1:
             raise ValueError("仅支持单音轨 TREC")

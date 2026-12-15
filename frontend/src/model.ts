@@ -36,6 +36,7 @@ export type Disk = {
   sources?: number;
 };
 export type Data = {
+  mediaCount?: number;
   pointers?: import("./recording.ts").PointerData[] | null;
   pointer?: import("./recording.ts").PointerData | null;
   disk: Disk;
