@@ -41,3 +41,42 @@ export function zoomLeft(
     nextWidth - viewport,
   );
 }
+
+// The zoom limit is physical, so long recordings have the same precision as short ones.
+export const framePixels = 32;
+export function zoomLimit(viewport: number, total: number) {
+  return Math.max(0, Math.log2((total * framePixels) / Math.max(viewport, 1)));
+}
+
+export function selectionEdge(
+  pixel: number,
+  left: number,
+  viewport: number,
+  width: number,
+  total: number,
+  joints: { point: number }[],
+  bypass = false,
+  anchor?: number,
+) {
+  const scale = width / total;
+  const position = left + clamp(pixel, 0, viewport);
+  const raw = clamp(Math.round(position / scale), 0, total);
+  if (bypass) return { frame: raw, snapped: false };
+  let best = raw,
+    distance = 7;
+  for (const point of [0, ...joints.map((j) => j.point), total]) {
+    if (
+      point === anchor ||
+      (anchor !== undefined && (raw - anchor) * (point - anchor) <= 0)
+    )
+      continue;
+    if (point * scale < left - 0.5 || point * scale > left + viewport + 0.5)
+      continue;
+    const d = Math.abs(point * scale - position);
+    if (d < distance) {
+      best = point;
+      distance = d;
+    }
+  }
+  return { frame: best, snapped: distance < 7 };
+}

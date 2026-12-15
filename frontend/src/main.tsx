@@ -52,6 +52,9 @@ import { playlist } from "./audition";
 import { PlaylistControls } from "./PlaylistControls";
 import { speechIndex, listeningCues } from "./listening.ts";
 import { SelectionDialog } from "./SelectionDialog";
+import { mediaBase, recordingPosition } from "./recording.ts";
+import { useRecording } from "./useRecording";
+import { RecordingPointer } from "./RecordingPointer";
 import { Timeline } from "./Timeline.tsx";
 import { Review } from "./Review";
 import "./style.css";
@@ -247,13 +250,18 @@ function Editor({
   const native =
     !!data.rendered && signature(data.rendered) === signature(cuts);
   const selected = cuts[active],
-    video = useRef<HTMLVideoElement>(null),
     cursor = useRef(0),
     activeRef = useRef<HTMLButtonElement>(null);
   const id = useRef(0),
     audio = useRef<HTMLAudioElement | null>(null),
     audioCache = useRef<{ key: string; url: string } | null>(null),
     buffer = useRef<Promise<ArrayBuffer> | null>(null);
+  const mapping = plan.recordingMap;
+  const multi = !!data.pointers?.length;
+  const mappedAudio = !!mapping && (mapping.length > 1 || mapping[0][1] !== 0);
+  const player = useRecording(url, mapping, fps, multi);
+  const { video, picture } = player;
+  const pointer = data.pointers?.[picture.slot] ?? data.pointer;
   const mainSrc = url + (native ? "preview" : "video");
   const note = selected?.note?.replace(
     /^(删除成片选区 |Selected range )/,
@@ -323,11 +331,7 @@ function Editor({
     setLoading(false);
   }
   function locate(f: number, src: string, raw: number) {
-    const v = video.current!;
-    if (v.getAttribute("src") !== src) v.src = src;
-    v.currentTime = raw / fps;
-    setPlaybackSpeed(v, Math.max(1, rate.current));
-    v.muted = muted;
+    player.locate(raw, src, rate.current, muted);
     cursor.current = f;
     setFrame(f);
   }
@@ -344,7 +348,14 @@ function Editor({
     if (
       scrubbing &&
       video.current?.seeking &&
-      video.current.getAttribute("src") === mainSrc
+      video.current.getAttribute("src") ===
+        (multi
+          ? mediaBase(
+              url,
+              recordingPosition(mapping, seq.source(t)).slot,
+              true,
+            ) + "video"
+          : mainSrc)
     ) {
       cursor.current = t;
       setFrame(t);
@@ -415,8 +426,7 @@ function Editor({
       return;
     }
     halt();
-    const token = id.current,
-      v = video.current!;
+    const token = id.current;
     rate.current = requested;
     setSpeed(requested);
     setMode("成片");
@@ -443,7 +453,9 @@ function Editor({
         cursor.current = n;
         setFrame(n);
       }
-      if (!v.seeking) v.currentTime = (native ? n : seq.source(n)) / fps;
+      player.follow(native ? n : seq.source(n), mainSrc, rate.current, () =>
+        seek(n),
+      );
       requestAnimationFrame(reverse);
     }
     requestAnimationFrame(reverse);
@@ -492,8 +504,7 @@ function Editor({
     const playSpeed = requested ?? 1;
     rate.current = playSpeed;
     setSpeed(playSpeed);
-    const token = id.current,
-      v = video.current!;
+    const token = id.current;
     const local = kind !== "成片",
       isCut = kind === "剪后试听";
     const a = selected?.start ?? 0,
@@ -534,6 +545,7 @@ function Editor({
           : timeline.total;
     const splice =
       continuous || isCut || (!local && !native && cuts.some((c) => c.enabled));
+    const useAudio = splice || mappedAudio;
     const map = (f: number) =>
       continuous
         ? (list.at(f)?.raw ?? frames)
@@ -547,11 +559,14 @@ function Editor({
       resume.current = first;
     }
     const firstOut = local || continuous ? seq.output(map(first)) : first;
-    locate(firstOut, local || continuous ? url + "video" : mainSrc, map(first));
+    const playbackSrc = local || continuous ? url + "video" : mainSrc;
+    locate(firstOut, playbackSrc, map(first));
+    const v = video.current!;
+    let warmed = -1;
     setMode(kind);
     let track: HTMLAudioElement | null = null;
     try {
-      if (splice) {
+      if (useAudio) {
         setLoading(true);
         v.muted = true;
         buffer.current ??= fetch(url + "audio").then((r) => {
@@ -564,7 +579,9 @@ function Editor({
         // so its audio stops precisely even if the animation loop is throttled.
         const spans = continuous
           ? list.spans
-          : playbackSpans(timeline, isCut ? first : 0, last);
+          : rawPreview
+            ? [[0, frames] as [number, number]]
+            : playbackSpans(timeline, isCut ? first : 0, last);
         const key = JSON.stringify(spans);
         if (audioCache.current?.key !== key) {
           const blob = spliceAudio(recording, fps, spans);
@@ -608,8 +625,32 @@ function Editor({
           resume.current = point;
         }
         const raw = step?.raw ?? (splice ? map(point) : point);
-        if (splice && !v.seeking && Math.abs(v.currentTime * fps - raw) > 1.8)
-          v.currentTime = raw / fps;
+        if (useAudio) {
+          player.follow(raw, playbackSrc, rate.current, () => {
+            if (id.current === token) {
+              seek(cursor.current);
+              setError("无法播放，请检查录音或刷新重试。");
+            }
+          });
+          // Prime the exact entry after the next edit, including playlist skips.
+          if (multi && mapping && point >= warmed) {
+            const here = recordingPosition(mapping, raw).slot;
+            const through = Math.min(
+              last,
+              point + Math.ceil(2 * fps * rate.current),
+            );
+            warmed = point + Math.max(1, Math.floor(fps / 4));
+            for (let n = point + 1; n < through; n++) {
+              const future = map(n);
+              if (recordingPosition(mapping, future).slot !== here) {
+                player.prime(future);
+                warmed = n;
+                break;
+              }
+            }
+          }
+        } else if (pointer) player.follow(raw, playbackSrc, 0, () => {});
+
         cursor.current = clamp(
           local || continuous ? seq.output(raw) : point,
           0,
@@ -1050,12 +1091,32 @@ function Editor({
         <section className="monitor">
           <div className="screen">
             <video
-              ref={video}
+              ref={player.primary}
+              className={player.second ? "standby" : ""}
               preload="auto"
               playsInline
               onClick={() => start()}
               onError={() => setError("无法加载预览视频，请检查素材。")}
             />
+            {multi && (
+              <video
+                ref={player.secondary}
+                className={player.second ? "" : "standby"}
+                muted
+                preload="auto"
+                playsInline
+                onClick={() => start()}
+                onError={() => setError("无法加载预览视频，请检查素材。")}
+              />
+            )}
+            {pointer && (
+              <RecordingPointer
+                data={pointer}
+                url={mediaBase(url, picture.slot, multi)}
+                video={player.active}
+                frame={picture.frame}
+              />
+            )}
             {slot !== null ? (
               <b>
                 {t("continuous")} · {slot + 1} / {list.clips.length}
@@ -1154,7 +1215,9 @@ function Editor({
               <button
                 aria-label={t("全屏")}
                 title={t("全屏")}
-                onClick={() => video.current?.requestFullscreen()}
+                onClick={() =>
+                  video.current?.parentElement?.requestFullscreen()
+                }
               >
                 <Expand />
               </button>
@@ -1435,6 +1498,8 @@ function Editor({
         fitKey={fit}
         {...{
           job,
+          mapping,
+          recordings: data.pointers?.length,
           seq,
           fps,
           wave,

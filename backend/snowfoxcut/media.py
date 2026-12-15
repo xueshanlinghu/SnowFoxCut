@@ -18,6 +18,13 @@ def pcm(path, stream, start=None, length=None):
     return np.frombuffer(subprocess.check_output(args, timeout=180), dtype="<f4").copy()
 
 
+def timeline_audio(folder):
+    """Quick previews store audio in project time and pictures in recording time."""
+    if (folder / "recording.json").exists():
+        return folder / "voice.wav", 0
+    return folder / "source.mp4", 1
+
+
 def envelope(x):
     windows = x[: len(x) // 160 * 160].reshape(-1, 160)
     return 10 * np.log10(np.mean(windows**2, axis=1) + 1e-10)

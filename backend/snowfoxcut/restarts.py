@@ -145,10 +145,10 @@ def finish(plan, backups, wave):
     return {**plan, "cuts": cuts}
 
 
-def _valley(wave, time, fps):
+def _valley(wave, time, fps, radius=0.09):
     """Locate a narrow dip between syllables if no room tone is nearby."""
     choices = []
-    for frame in range(round((time - 0.09) * fps), round((time + 0.09) * fps) + 1):
+    for frame in range(round((time - radius) * fps), round((time + radius) * fps) + 1):
         k = round(frame * 100 / fps)
         if k < 14 or k + 14 > len(wave):
             continue
@@ -258,3 +258,113 @@ def extend(plan, rows, wave, backups):
             }
             break
     return {**plan, "cuts": cuts}
+
+
+def abandoned_leads(plan, rows, wave):
+    """Nominate an incomplete lead immediately before an already repeated opening."""
+    fps = plan["fps"]
+    minimum = values()["restart"]
+    cuts = list(plan["cuts"])
+    extra = []
+    gaps = [(l, h) for l, h in spans(wave < -39) if h - l >= round(100 * minimum)]
+    for index, c in enumerate(cuts):
+        if (
+            locked(c)
+            or c["kind"] != "疑似重录"
+            or c.get("restartGap")
+            or (index + 1 < len(cuts) and "takeSeries" in cuts[index + 1])
+        ):
+            continue
+        first, again = normalize(c.get("text", "")), normalize(c.get("after", ""))
+        if len(first) < 4 or first[:4] != again[:4]:
+            continue
+        a, b = c["start"], c["end"]
+        if not any(l <= round(b * 100 / fps) <= h for l, h in gaps):
+            continue
+        for prev, lead, opening_row in zip(rows, rows[1:], rows[2:], strict=False):
+            if not prev["window"] == lead["window"] == opening_row["window"]:
+                continue
+            text = normalize(lead["text"])
+            if not (
+                4 <= len(text) <= 10
+                and 0.4 <= lead["end"] - lead["start"] <= 2.5
+                and abs(lead["end"] - a / fps) <= 0.18
+                and abs(lead["end"] - opening_row["start"]) < 0.12
+                and abs(prev["end"] - lead["start"]) <= 0.10
+                and normalize(opening_row["text"]).startswith(first)
+                and text[-2:] in first
+                and text[-2:] in again
+                and not any(
+                    w in text for w in ("不", "没", "别", "仅", "只", "必须", "不能")
+                )
+                and not any(ch.isdigit() for ch in text)
+            ):
+                continue
+            start = _valley(wave, lead["start"], fps, radius=0.14)
+            if (
+                start is None
+                or start >= a
+                or (index and cuts[index - 1]["end"] >= start)
+                or any(start <= part["at"] < b for part in plan.get("parts", []))
+            ):
+                continue
+            # The additional fragment is a separate vote. A veto must never erase
+            # the original retake or move a locked boundary.
+            extra.append(
+                {
+                    "kind": "重录",
+                    "start": start,
+                    "end": a,
+                    "enabled": False,
+                    "review": True,
+                    "text": lead["text"],
+                    "after": c["after"],
+                    "priorEnding": prev["text"],
+                    "leadFor": b,
+                    "clicks": sum(start <= t * fps < a for t in plan.get("clicks", [])),
+                }
+            )
+            break
+    return {**plan, "cuts": sorted(cuts + extra, key=lambda c: c["start"])}
+
+
+def guard_leads(plan, checks=()):
+    cuts = plan["cuts"]
+    for i, c in enumerate(cuts):
+        if "leadFor" not in c or locked(c):
+            continue
+        c["listen"] = True
+        nxt = cuts[i + 1] if i + 1 < len(cuts) else None
+        if c["enabled"] and not (
+            nxt
+            and nxt["enabled"]
+            and not locked(nxt)
+            and nxt["kind"] in ("重录", "疑似重录")
+            and (nxt["start"], nxt["end"]) == (c["end"], c["leadFor"])
+        ):
+            c.update(enabled=False, agent="keep", note="相邻重讲未确认，保留起句。")
+            for check in checks:
+                if (check["start"], check["end"]) == (c["start"], c["end"]):
+                    check.update(enabled=False, verdict="unsure", reason=c["note"])
+
+
+def finish_leads(plan, checks):
+    guard_leads(plan, checks)
+    result = []
+    remaining = iter(plan["cuts"])
+    for cut in remaining:
+        if locked(cut) or "leadFor" not in cut:
+            result.append(cut)
+            continue
+        c = cut.copy()
+        c.pop("leadFor")
+        if c["enabled"]:
+            nxt = next(remaining)
+            c.update(
+                end=nxt["end"],
+                text=c["text"] + " … " + nxt.get("text", ""),
+                after=nxt.get("after", ""),
+                clicks=c["clicks"] + nxt.get("clicks", 0),
+            )
+        result.append(c)
+    return {**plan, "cuts": result}

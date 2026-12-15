@@ -248,6 +248,21 @@ def finish(plan, checks):
             continue
         c = cut.copy()
         c.pop("priorEnding", None)
+        if c.pop("thirdTake", False) and c["enabled"] and result:
+            prev = result[-1]
+            if (
+                prev["end"] == c["start"]
+                and prev["enabled"]
+                and not locked(prev)
+                and prev["kind"] in RETAKES
+                and "leadFor" not in prev
+            ):
+                result.pop()
+                c.update(
+                    start=prev["start"],
+                    clicks=c["clicks"] + prev.get("clicks", 0),
+                    text=(prev.get("text", "") + " … " + c["text"])[:3900],
+                )
         series = c.pop("takeSeries", None)
         if not series or not c["enabled"]:
             result.append(c)
@@ -267,3 +282,82 @@ def finish(plan, checks):
             }
         )
     return {**plan, "cuts": result}
+
+
+def trailing_take(plan, rows, wave, backups):
+    """Three attempts separated by long pauses. The last gap may be marked as silence only."""
+    fps = plan["fps"]
+    minimum = round(defaults()["restart"] * 100)
+    gaps = [(a / 100, b / 100) for a, b in spans(wave < -39) if b - a >= minimum]
+    cuts = list(plan["cuts"])
+    for i, (prev, pause) in enumerate(pairwise(plan["cuts"]), 1):
+        if (
+            locked(prev)
+            or locked(pause)
+            or prev["kind"] not in ("重录", "疑似重录")
+            or "restartGap" in prev
+            or pause["kind"] != "停顿"
+            or not (pause["enabled"] or pause["review"])
+        ):
+            continue
+        start, end = prev["end"], pause["end"]
+        if not 3 * fps < end - start < 45 * fps:
+            continue
+        first = next(
+            (
+                (a, b)
+                for a, b in gaps
+                if a <= start / fps <= b and b - start / fps < 0.55
+            ),
+            None,
+        )
+        second = next(
+            (
+                (a, b)
+                for a, b in gaps
+                if a <= pause["start"] / fps < end / fps <= b and b - end / fps < 0.55
+            ),
+            None,
+        )
+        if not first or not second or first[1] + 2 > second[0]:
+            continue
+        limit = min(
+            plan["frames"],
+            end + 30 * fps,
+            cuts[i + 1]["start"] if i + 1 < len(cuts) else plan["frames"],
+        )
+        if any(prev["start"] < p["at"] <= end for p in plan.get("parts", [])):
+            continue
+        limit = min([limit] + [p["at"] for p in plan.get("parts", []) if p["at"] > end])
+        before = _speech(rows, prev["start"] / fps, first[0])
+        middle = _speech(rows, first[1], second[0])
+        final = _speech(rows, second[1], limit / fps)
+        x, y, z = map(normalize, (before, middle, final))
+        if len(commonprefix([x, y, z])) < 4 or min(len(y), len(z)) < 12:
+            continue
+        match = SequenceMatcher(None, y, z, autojunk=False)
+        if sum(
+            block.size for block in match.get_matching_blocks() if block.size >= 3
+        ) < max(10, len(y) * 0.45):
+            continue
+        if (
+            np.count_nonzero(
+                wave[round(first[1] * 100) : round(second[0] * 100)] >= -39
+            )
+            < 180
+        ):
+            continue
+        backups[start, end] = [pause]
+        cuts[i] = {
+            "kind": KIND,
+            "enabled": False,
+            "review": True,
+            "start": start,
+            "end": end,
+            "text": middle,
+            "after": final,
+            "restartGap": round(second[1] - second[0], 2),
+            "thirdTake": True,
+            "clicks": sum(start <= t * fps < end for t in plan.get("clicks", [])),
+        }
+    return {**plan, "cuts": cuts}

@@ -1,59 +1,69 @@
 import argparse
 import json
 import os
+import tempfile
 from pathlib import Path
 
+from . import quick_preview
 from .detect import detect
 from .library import LOCAL, save
-from .media import envelope, pause_words, transcribe
-from .render import export, kept, proxy
-from .sources import assemble, click_times, inspect_sources, samples, version_of
+from .media import envelope, pause_words, pcm, timeline_audio, transcribe
+from .render import export, kept
+from .sources import click_times, inspect_sources, version_of
+from .tasks import Task
 
 
 def prepare(path, full=False):
     os.environ["HF_HUB_OFFLINE"] = "1"
     path, parts, fps = inspect_sources(path, full)
+    parts = [{**part, "offset": 0, "sourceFrames": part["frames"]} for part in parts]
+    quick_preview.validate(parts, fps)
     version = version_of(path, parts)
     frames = sum(p["frames"] for p in parts)
     source = Path(parts[0]["path"])
     folder = LOCAL / "jobs" / version[:16]
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.parent.mkdir(parents=True, exist_ok=True)
     if (folder / "edit.json").exists():
         (folder / "edit.json").touch()
         return folder
     print("正在分析原录", source.name, flush=True)
-    signal = samples(parts, fps)
-    clicks = click_times(parts, fps)
-    if len(signal) < 16000:
-        raise ValueError("录音过短")
-    rows_file = folder / "asr.json"
-    if not rows_file.exists():
-        save(rows_file, transcribe(signal))
-    rows = json.loads(rows_file.read_bytes())
-    cuts = detect(signal, rows, clicks, fps, frames, recheck=pause_words)
-    waveform = envelope(signal).round().astype(int).tolist()
-    save(folder / "wave.json", waveform)
-    media = folder / "source.mp4"
-    if not media.exists():
-        (folder / "proxy.part.mp4").unlink(missing_ok=True)
-        assemble(parts, fps, folder, proxy)
-    plan = {
-        "name": path.stem,
-        "parts": parts,
-        "clicks": clicks,
-        "source": str(source),
-        "template": str(path),
-        "proxy": str(media),
-        "version": version,
-        "frames": frames,
-        "fps": fps,
-        "cuts": cuts,
-        "revision": 0,
-    }
-    list(kept(plan))
-    save(folder / "machine.json", plan)
-    save(folder / "initial.json", plan)
-    save(folder / "edit.json", plan)
+    with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".prepare-") as root:
+        work = Path(root) / "project"
+        work.mkdir()
+        mapping = quick_preview.prepare(parts, fps, work, folder.parent, Task("open"))
+        signal = pcm(*timeline_audio(work))
+        clicks = click_times(parts, fps)
+        if len(signal) < 16000:
+            raise ValueError("录音过短")
+        rows = transcribe(signal)
+        save(work / "asr.json", rows)
+        cuts = detect(signal, rows, clicks, fps, frames, recheck=pause_words)
+        waveform = envelope(signal).round().astype(int).tolist()
+        save(work / "wave.json", waveform)
+        plan = {
+            "name": path.stem,
+            "parts": parts,
+            "clicks": clicks,
+            "source": str(source),
+            "template": str(path),
+            "proxy": str(folder / "source.mp4"),
+            "recordingMap": mapping,
+            "version": version,
+            "frames": frames,
+            "fps": fps,
+            "cuts": cuts,
+            "revision": 0,
+        }
+        list(kept(plan))
+        save(work / "machine.json", plan)
+        save(work / "initial.json", plan)
+        save(work / "edit.json", plan)
+        if folder.exists():
+            # A partial import from a previous version can contain useful local data.
+            for item in sorted(work.iterdir(), key=lambda p: p.name == "edit.json"):
+                item.replace(folder / item.name)
+        else:
+            work.rename(folder)
     return folder
 
 

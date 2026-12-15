@@ -3,6 +3,8 @@
 import copy
 import json
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 from .cursor import atlas, sections
@@ -11,37 +13,61 @@ from .sources import parts_of, split_intervals, version_of
 from .tasks import encode
 
 
-def proxy(
-    source,
-    scale,
-    frames,
-    fps,
-    folder,
-    *,
-    task=None,
-    intervals=None,
-    offset=0,
-    total=None,
-):
-    size, _ = atlas(sections(source), scale, folder, frames, fps)
-    graph = (
-        f"[0:v:0]fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=1[screen];"
-        f"[1:v:0]format=rgba,sendcmd=f=mouse.cmd,crop@icon=w={size}:h={size}:x=0:y=0[ptr];"
-        "[screen][ptr]overlay@mouse=x=-20000:y=-20000:eval=frame:shortest=1,format=yuv420p[v]"
-    )
-    output = folder / "source.mp4"
-    audio = ["-map", "0:a:0", "-c:a", "copy"]
-    if intervals:
-        frames = sum(b - a for a, b in intervals)
-        graph = graph[:-3] + "[cursor];" + cut_graph(intervals, fps, "cursor", "0:a:0")
-        audio = ["-map", "[out]", "-c:a", "aac", "-b:a", "192k"]
-    encode(
-        [
-            "ffmpeg",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-n",
+def recording_runs(parts, intervals):
+    """Each run can be decoded once in source order, including gaps between clips."""
+    runs = []
+    for part, a, b in split_intervals(parts, intervals):
+        start, end = part["offset"] + a, part["offset"] + b
+        if (
+            not runs
+            or runs[-1][0]["path"] != part["path"]
+            or runs[-1][0]["scale"] != part["scale"]
+            or runs[-1][1][-1][1] > start
+        ):
+            runs.append((part, []))
+        runs[-1][1].append((start, end))
+    return runs
+
+
+def render_recordings(runs, fps, folder, task):
+    """Only explicit MP4 export composites cursor tracks and encodes video."""
+    args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-n"]
+    graph = []
+    total = 0
+    if len(runs) > 1:
+        size = json.loads(
+            subprocess.check_output(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_entries",
+                    "stream=width,height",
+                    "-of",
+                    "json",
+                    runs[0][0]["path"],
+                ],
+                timeout=30,
+            )
+        )["streams"][0]
+        canvas = f"{size['width']}:{size['height']}"
+    for i, (part, ranges) in enumerate(runs):
+        if task:
+            task.check()
+        source = Path(part["path"])
+        work = folder / str(i)
+        work.mkdir()
+        side, _ = atlas(
+            sections(source),
+            part["scale"],
+            work,
+            max(part["sourceFrames"], ranges[-1][1]),
+            fps,
+            target=str(i),
+        )
+        args += [
             "-i",
             str(source),
             "-loop",
@@ -49,14 +75,43 @@ def proxy(
             "-framerate",
             str(fps),
             "-i",
-            "cursor.png",
+            f"{i}/cursor.png",
+        ]
+        select = "+".join(f"between(n,{a},{b - 1})" for a, b in ranges)
+        length = sum(b - a for a, b in ranges)
+        total += length
+        fit = (
+            f",scale={canvas}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={canvas}:(ow-iw)/2:(oh-ih)/2"
+            if len(runs) > 1
+            else ""
+        )
+        graph.extend(
+            [
+                f"[{2 * i}:v:0]fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={ranges[-1][1]}[screen{i}]",
+                f"[{2 * i + 1}:v:0]format=rgba,sendcmd=f={i}/mouse.cmd,crop@icon{i}=w={side}:h={side}:x=0:y=0[ptr{i}]",
+                f"[screen{i}][ptr{i}]overlay@mouse{i}=x=-20000:y=-20000:eval=frame:shortest=1,format=yuv420p,select='{select}',setpts=N/({fps}*TB){fit},setsar=1[v{i}]",
+                f"[{2 * i}:a:0]aresample=44100,asetnsamples=n={44100 // fps}:p=1,aselect='{select}',asetpts=N/SR/TB[a{i}]",
+            ]
+        )
+    graph.append(
+        "".join(f"[v{i}][a{i}]" for i in range(len(runs)))
+        + f"concat=n={len(runs)}:v=1:a=1[v][out]"
+    )
+    encode(
+        args
+        + [
             "-filter_complex",
-            graph,
+            ";".join(graph),
             "-map",
             "[v]",
-            *audio,
+            "-map",
+            "[out]",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
             "-t",
-            str(frames / fps),
+            str(total / fps),
             "-c:v",
             "libx264",
             "-preset",
@@ -67,17 +122,14 @@ def proxy(
             "6",
             "-movflags",
             "+faststart",
-            "proxy.part.mp4",
+            "render.mp4",
         ],
         task,
-        frames,
-        "preview",
+        total,
+        "render",
         cwd=folder,
-        offset=offset,
-        total=total,
     )
-    (folder / "proxy.part.mp4").replace(output)
-    return output
+    return folder / "render.mp4"
 
 
 def source_version(template, source):
@@ -128,7 +180,7 @@ def camtasia(plan, folder):
                 id=10000 + i * 3 + j,
                 start=at * unit,
                 duration=(b - a) * unit,
-                mediaStart=a * unit,
+                mediaStart=(part.get("offset", 0) + a) * unit,
                 mediaDuration=(b - a) * unit,
             )
         track["medias"].append(clip)
@@ -173,42 +225,47 @@ def render_video(plan, out, task=None):
     intervals = list(kept(plan))
     expected = sum(b - a for a, b in intervals)
     fps = plan["fps"]
-    graph = cut_graph(intervals, fps)
-    encode(
-        [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-nostdin",
-            "-n",
-            "-i",
-            plan["proxy"],
-            "-filter_complex",
-            graph,
-            "-map",
-            "[v]",
-            "-map",
-            "[out]",
-            "-c:v",
-            "libx264",
-            "-threads",
-            "6",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "16",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(out),
-        ],
-        task,
-        expected,
-        "render",
-    )
+    if plan.get("recordingMap"):
+        runs = recording_runs(parts_of(plan), intervals)
+        with tempfile.TemporaryDirectory(dir=out.parent) as work:
+            render_recordings(runs, fps, Path(work), task).replace(out)
+    else:
+        graph = cut_graph(intervals, fps)
+        encode(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-nostdin",
+                "-n",
+                "-i",
+                plan["proxy"],
+                "-filter_complex",
+                graph,
+                "-map",
+                "[v]",
+                "-map",
+                "[out]",
+                "-c:v",
+                "libx264",
+                "-threads",
+                "6",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "16",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-movflags",
+                "+faststart",
+                str(out),
+            ],
+            task,
+            expected,
+            "render",
+        )
     info = probe(out)
     if (
         not info["audio"]

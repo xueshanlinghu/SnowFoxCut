@@ -181,3 +181,86 @@ class InterruptedStarts(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 validate(dict(response, additions=[dict(marker, **change)]), self.plan)
+
+
+class MoreRestarts(unittest.TestCase):
+    def test_incomplete_lead_requires_same_verb_and_verified_neighbour(self):
+        rows = [
+            row(0, 2, "完成第一步"),
+            row(2, 3, "我们现在选择"),
+            row(3, 5, "接着选择数量"),
+        ]
+        wave = np.full(1200, -20)
+        wave[198:202] = [-38, -35, -34, -36]
+        wave[500:710] = -70
+        candidate = {
+            **cut(90, 210, "疑似重录"),
+            "text": "接着选择数量",
+            "after": "接着选择数量",
+        }
+        plan = {"cuts": [candidate], "fps": 30, "frames": 360}
+        proposed = restarts.abandoned_leads(plan, rows, wave)
+        lead, following = proposed["cuts"]
+        self.assertEqual(lead["start"], 60)
+        lead["enabled"] = True
+        merged = restarts.finish_leads(proposed, [])
+        self.assertEqual(list(kept(merged)), [(0, 60), (210, 360)])
+        following["enabled"] = False
+        self.assertEqual(list(kept(restarts.finish_leads(proposed, []))), [(0, 360)])
+        rows[1]["text"] = "我们不能选择"
+        self.assertEqual(restarts.abandoned_leads(plan, rows, wave), plan)
+
+    def test_third_take_replaces_pause_only_after_approval(self):
+        wave = np.full(2500, -20)
+        wave[400:600] = -70
+        wave[1100:1400] = -70
+        rows = [
+            row(1, 4, "然后再来看房间"),
+            row(6, 11, "然后再来看房间编号和楼层的对应关系"),
+            row(14, 19, "然后再来看房间编号和楼层是怎么对应的"),
+        ]
+        plan = {"cuts": [cut(30, 176), cut(340, 414, "停顿")], "frames": 750, "fps": 30}
+        backups = {}
+        proposal = takes.trailing_take(plan, rows, wave, backups)
+        self.assertEqual(proposal["cuts"][1]["kind"], "整段重录")
+        import copy
+
+        fallback = restarts.finish(copy.deepcopy(proposal), backups, wave)
+        self.assertEqual(list(kept(fallback)), list(kept(plan)))
+        proposal["cuts"][1]["enabled"] = True
+        self.assertEqual(list(kept(takes.finish(proposal, []))), [(0, 30), (414, 750)])
+        plan["cuts"][0]["locked"] = True
+        self.assertEqual(takes.trailing_take(plan, rows, wave, {}), plan)
+
+    def test_only_matching_votes_in_one_quiet_gap_can_resolve(self):
+        from snowfoxcut.review import reconcile_expansion
+
+        wave = np.full(1100, -70)
+        baseline = [cut(130, 180, "停顿")]
+        flag = {
+            "id": 0,
+            "kind": "重录",
+            "before": "现在先按",
+            "after": "现在先按左侧按钮",
+            "start": 3.1,
+            "end": 6,
+        }
+        for noisy, different, locked in [
+            (False, False, False),
+            (True, False, False),
+            (False, True, False),
+            (False, False, True),
+        ]:
+            c = {
+                **cut(90, 180),
+                "text": flag["before"],
+                "after": "另一个按钮" if different else flag["after"],
+                "locked": locked,
+                "agent": "replace",
+                "blocked": True,
+            }
+            wave[305] = -25 if noisy else -70
+            flags = [flag]
+            reconcile_expansion({"fps": 30, "cuts": [c]}, flags, baseline, wave, [flag])
+            self.assertEqual(bool(flags), noisy or different or locked)
+            self.assertEqual(c["start"], 90 if flags else 93)

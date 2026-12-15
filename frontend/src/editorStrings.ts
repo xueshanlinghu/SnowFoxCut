@@ -37,6 +37,20 @@ export const editorStrings: Record<string, string> = {
     "The timeline has a gap or overlapping clips.",
   工程目录内缺少原录: "A recording is missing from the project folder.",
   "仅支持单音轨 TREC": "Only single-audio-track TREC files are supported.",
+  "每份录屏需要一条视频轨和一条音轨。":
+    "Each recording needs one video track and one audio track.",
+  "录屏需要 H.264（YUV 4:2:0）视频和 AAC-LC 音频。":
+    "Recordings must use H.264 (YUV 4:2:0) video and AAC-LC audio.",
+  "录屏的音画需要均从零开始。": "Audio and video must both start at zero.",
+  "录屏音画长度不足，请检查工程中的片段范围。":
+    "A clip extends beyond the recording. Check the clip boundaries.",
+  "无法读取录屏信息，请检查录屏文件和 FFmpeg。":
+    "Cannot read the recording. Check the file and FFmpeg.",
+  "预览准备失败，请检查录屏文件和可用空间。":
+    "Preview failed. Check the recording and free disk space.",
+  预览音轨与工程长度不符:
+    "The preview audio length does not match the project.",
+  预览长度与工程不一致: "The preview length does not match the project.",
   时间线非整帧或越过原录边界: "A clip is off-frame or extends past its source.",
   未检测到可靠的讲解音量: "No reliable speech level detected.",
   "视频处理失败，请检查素材和可用空间":
@@ -115,6 +129,7 @@ export const editorStrings: Record<string, string> = {
   手动: "Manual",
   "拖动视频或波形选择片段，拖动标尺或红线定位":
     "Drag on video or audio to select. Drag the ruler or playhead to seek.",
+  暂时关闭吸附: "Bypass snapping",
   拖动选区终点: "Drag selection end",
   拖动选区起点: "Drag selection start",
   接: "J",

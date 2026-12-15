@@ -24,6 +24,7 @@ from . import (
 from .filmstrip import strip
 from .library import LOCAL, save
 from .protection import ensure_preserved, load_plan
+from .quick_preview import media_folder, recordings
 from .render import kept
 from .selection import TYPES, analyze
 from .tasks import Worker
@@ -31,6 +32,7 @@ from .tasks import Worker
 STATIC = PACKAGE_DIR / "static"
 JOBS = LOCAL / "jobs"
 lock = threading.Lock()
+strip_lock = threading.Lock()
 worker = Worker()
 reviews = {}
 
@@ -327,8 +329,34 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/cancel":
             worker.cancel(read_request(self, 4096)["id"])
             return self.reply(worker.get())
+        media = re.fullmatch(
+            r"/([a-f0-9]{16})/media/([0-9]{1,6})/(video|pointer|strip)", path
+        )
+        if not post and media:
+            job, number, kind = media.groups()
+            folder = JOBS / job
+            if not (folder / "edit.json").is_file():
+                return self.send_error(404)
+            plan = load(folder / "edit.json")
+            slots = recordings(plan["parts"]) if plan.get("recordingMap") else []
+            slot = int(number)
+            if slot >= len(slots):
+                return self.send_error(404)
+            work = media_folder(folder, slot)
+            if kind == "strip":
+                frames = max(
+                    p["sourceFrames"]
+                    for p in plan["parts"]
+                    if p["path"] == slots[slot][0]
+                )
+                with strip_lock:
+                    file = strip(work, frames, plan["fps"])
+                return self.serve_file(file)
+            return self.serve_file(
+                work / ("cursor.png" if kind == "pointer" else "source.mp4")
+            )
         m = re.fullmatch(
-            r"/([a-f0-9]{16})/(data|video|audio|strip|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
+            r"/([a-f0-9]{16})/(data|video|audio|pointer|strip|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
             path,
         )
         if not m:
@@ -342,8 +370,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(usage.totals(folder))
             if action == "review":
                 return self.reply(get_review(job, folder))
+            if action == "pointer":
+                return self.serve_file(folder / "cursor.png")
             if action == "strip":
-                with lock:
+                with strip_lock:
                     file = strip(folder)
                 return self.serve_file(file)
             if action == "preview":
@@ -351,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
             if action == "audio":
                 audio = folder / "voice.wav"
                 with lock:
+                    if not audio.exists() and (folder / "recording.json").exists():
+                        raise ValueError("工程音轨缺失，请重新打开工程")
                     if not audio.exists():
                         part = folder / "voice.part.wav"
                         subprocess.run(
@@ -379,9 +411,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_file(Path(load(folder / "last-render.json")["path"]))
             if action == "data":
                 plan = load_plan(folder)
+                pointers = (
+                    [
+                        load(media_folder(folder, i) / "pointer.json")
+                        for i in range(len(recordings(plan["parts"])))
+                    ]
+                    if plan.get("recordingMap")
+                    else []
+                )
                 return self.reply(
                     {
                         "plan": public(plan),
+                        "pointer": pointers[0] if len(pointers) == 1 else None,
+                        "pointers": pointers if len(pointers) > 1 else None,
                         "disk": operations.disk_state(folder, plan),
                         "selectionTypes": TYPES,
                         "initial": load(folder / "initial.json")["cuts"],

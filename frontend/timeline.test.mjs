@@ -337,3 +337,101 @@ test("Presentation flags follow edits and preserve manual colors, ordinary liste
   assert.equal(all[0].listen, undefined);
   assert.equal(signature(all), signature(cues));
 });
+
+import { recordingFrame, pointerAt } from "./src/recording.ts";
+import { selectionEdge, zoomLimit } from "./src/viewport.ts";
+import { peak } from "./src/waveform.ts";
+
+test("Full zoom exposes single frames on both short and long recordings", () => {
+  for (const frames of [750, 18000, 216000]) {
+    const view = 1152;
+    const width = view * 2 ** zoomLimit(view, frames);
+    assert.ok(Math.abs(width / frames - 32) < 0.001);
+    assert.equal(frameAt(32, 0, view, width, frames), 1);
+    assert.equal(
+      selectionEdge(32, 0, view, width, frames, [{ point: 0 }], false, 0).frame,
+      1,
+    );
+    assert.equal(
+      selectionEdge(view, width - view, view, width, frames, []).frame,
+      frames,
+    );
+  }
+});
+test("Selection uses nearest actual joint, never a hidden cut or a point behind its anchor", () => {
+  const seq = compose(
+    [
+      { start: 20, end: 30, enabled: true },
+      { start: 40, end: 55, enabled: false },
+    ],
+    100,
+    [70],
+  );
+  const edge = (px, bypass = false, anchor) =>
+    selectionEdge(px, 0, 900, 900, 90, seq.joints, bypass, anchor);
+  assert.deepEqual(edge(206), { frame: 20, snapped: true });
+  assert.deepEqual(edge(206, true), { frame: 21, snapped: false });
+  assert.deepEqual(edge(206, false, 20), { frame: 21, snapped: false });
+  assert.deepEqual(edge(594), { frame: 60, snapped: true });
+  assert.deepEqual(edge(306), { frame: 31, snapped: false });
+  assert.deepEqual(edge(899), { frame: 90, snapped: true });
+});
+test("Cursor, jumps and timeline images reference original frames exactly once", () => {
+  const map = [
+    [0, 10, 60],
+    [60, 100, 90],
+  ];
+  const seq = compose([{ start: 50, end: 72, enabled: true }], 150, [60]);
+  assert.equal(recordingFrame(map, 59), 69);
+  assert.equal(recordingFrame(map, 60), 100);
+  assert.equal(recordingFrame(map, seq.source(49)), 59);
+  assert.equal(recordingFrame(map, seq.source(50)), 112);
+  assert.equal(recordingFrame(undefined, 50), 50);
+  const pointer = {
+    size: 20,
+    events: [
+      [0, 0, 1, 2],
+      [111, 20, 3, 4],
+      [115, 40, 5, 6],
+    ],
+  };
+  assert.deepEqual(pointerAt(pointer, 112), [111, 20, 3, 4]);
+  assert.deepEqual(pointerAt(pointer, 115), [115, 40, 5, 6]);
+});
+test("Speech rises from the baseline and silence stays flat at fine zoom", () => {
+  const wave = [-80, -80, -36, -10, -80];
+  assert.equal(peak(wave, 0, 1), 0);
+  assert.ok(peak(wave, 2, 3) < peak(wave, 3, 4));
+  assert.ok(peak(wave, 0, 5) > 0);
+  assert.ok(peak(wave, 2.2, 2.3) > 0);
+  assert.equal(peak([], 0, 1), 0);
+});
+
+import { recordingPosition, mediaBase } from "./src/recording.ts";
+test("Overlapping local times switch to the right video, pointer and thumbnail", () => {
+  const map = [
+    [0, 30, 90, 0],
+    [90, 10, 60, 1],
+    [150, 12, 35, 0],
+    [185, 0, 45, 2],
+  ];
+  const seq = compose(
+    [{ start: 87, end: 98, enabled: true }],
+    230,
+    [90, 150, 185],
+  );
+  assert.deepEqual(recordingPosition(map, seq.source(86)), {
+    slot: 0,
+    frame: 116,
+  });
+  assert.deepEqual(recordingPosition(map, seq.source(87)), {
+    slot: 1,
+    frame: 18,
+  });
+  assert.deepEqual(recordingPosition(map, 149), { slot: 1, frame: 69 });
+  assert.deepEqual(recordingPosition(map, 150), { slot: 0, frame: 12 });
+  assert.deepEqual(recordingPosition(map, 185), { slot: 2, frame: 0 });
+  assert.deepEqual(recordingPosition([[0, 17, 40]], 2), { slot: 0, frame: 19 });
+  assert.equal(mediaBase("/job/", 2, true), "/job/media/2/");
+  assert.equal(mediaBase("/job/", 0, false), "/job/");
+});

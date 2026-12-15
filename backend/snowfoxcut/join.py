@@ -9,7 +9,7 @@ import numpy as np
 from . import paragraph, takes
 from .detect import normalize
 from .library import save
-from .media import HZ, pcm, spans, transcribe
+from .media import HZ, pcm, spans, timeline_audio, transcribe
 from .protection import locked
 from .render import kept
 
@@ -169,13 +169,23 @@ def evidence(
     folder, plan, rows, wave, indices, redact, seconds=5, *, full_review=False
 ):
     fps = plan["fps"]
-    signal = pcm(folder / "source.mp4", 1)
+    signal = pcm(*timeline_audio(folder))
     intervals = list(kept(plan))
     items = []
     for i in indices:
         c = plan["cuts"][i]
         a, b = c["start"], c["end"]
-        extended = full_review and c["kind"] == paragraph.KIND
+        # A long restart can be labelled as an ordinary retake by either scan.
+        # Include the actual retained answer, which may follow a repeated question.
+        long_restart = (
+            c["kind"].removeprefix("疑似") == "重录"
+            and b - a >= 10 * fps
+            and np.count_nonzero(
+                wave[round(a * 100 / fps) : round(b * 100 / fps)] >= -39
+            )
+            >= 600
+        )
+        extended = full_review and (c["kind"] == paragraph.KIND or long_restart)
         original, edited, seam = context(
             signal,
             intervals,
@@ -222,6 +232,7 @@ def evidence(
             {
                 "id": i + 1,
                 **takes.evidence(c, plan, rows, redact),
+                **({"abandonedLead": True} if "leadFor" in c else {}),
                 **(
                     {"priorEnding": redact(c["priorEnding"])}
                     if c.get("priorEnding")
@@ -328,6 +339,8 @@ def verify(
         verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
         if not normalize(item["original"]) or not normalize(item["edited"]):
             verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif item.get("abandonedLead") and not normalize(item["removed"]):
+            verdict, reason = "unsure", "未能明确识别待删起句，保留原录。"
         elif item.get("priorEnding") and not normalize(item.get("retainedLeft", "")):
             verdict, reason = "unsure", "未能单独确认前一句的结尾，保留原录。"
         elif verdict != "loss" and missing_term(item):

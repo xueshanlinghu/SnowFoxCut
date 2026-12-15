@@ -3,7 +3,6 @@
 import hashlib
 import json
 import re
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -206,60 +205,3 @@ def click_times(parts, fps):
             if first <= t * fps < first + p["frames"]:
                 result.append(round((p["at"] - first) / fps + t, 5))
     return result
-
-
-def assemble(parts, fps, folder, render_part):
-    if len(parts) == 1:
-        p = parts[0]
-        return render_part(Path(p["path"]), p["scale"], p["frames"], fps, folder)
-    args = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-    filters = []
-    for i, p in enumerate(parts):
-        work = folder / f"part-{i}"
-        work.mkdir(exist_ok=True)
-        if not (work / "source.mp4").exists():
-            (work / "proxy.part.mp4").unlink(missing_ok=True)
-            render_part(Path(p["path"]), p["scale"], p["frames"], fps, work)
-        args += ["-i", str(work / "source.mp4")]
-        n = p["frames"]
-        filters.extend(
-            [
-                f"[{i}:v]trim=end_frame={n},setpts=N/({fps}*TB),setsar=1[v{i}]",
-                f"[{i}:a]aresample=44100,apad,atrim=end_sample={n * 44100 // fps},asetpts=N/SR/TB[a{i}]",
-            ]
-        )
-    filters.append(
-        "".join(f"[v{i}][a{i}]" for i in range(len(parts)))
-        + f"concat=n={len(parts)}:v=1:a=1[v][a]"
-    )
-    tmp = folder / "proxy.part.mp4"
-    subprocess.run(
-        args
-        + [
-            "-filter_complex",
-            ";".join(filters),
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-            "-c:v",
-            "libx264",
-            "-crf",
-            "15",
-            "-threads",
-            "6",
-            "-preset",
-            "veryfast",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(tmp),
-        ],
-        check=True,
-    )
-    if abs(probe(tmp)["duration"] - sum(p["frames"] for p in parts) / fps) > 0.08:
-        raise ValueError("合并预览时长异常")
-    tmp.replace(folder / "source.mp4")

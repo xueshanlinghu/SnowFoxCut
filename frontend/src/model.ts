@@ -36,12 +36,15 @@ export type Disk = {
   sources?: number;
 };
 export type Data = {
+  pointers?: import("./recording.ts").PointerData[] | null;
+  pointer?: import("./recording.ts").PointerData | null;
   disk: Disk;
   selectionTypes: string[];
   plan: {
     name: string;
     frames: number;
     boundaries?: number[];
+    recordingMap?: import("./recording.ts").RecordingMap;
     fps: number;
     cuts: Cut[];
     revision: number;

@@ -57,7 +57,6 @@ const other: Record<string, string[]> = {
   inspect: ["读取工程与录屏", "Reading project and media"],
   timeline: ["核对已有切点", "Checking existing cuts"],
   preview: ["准备预览", "Preparing preview"],
-  combine: ["拼接预览", "Joining previews"],
   wave: ["生成波形", "Building waveform"],
   transcribe: ["转写保留片段", "Transcribing retained clips"],
   detect: ["检测停顿与重录", "Detecting pauses and retakes"],

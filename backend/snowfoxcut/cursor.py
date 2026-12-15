@@ -60,7 +60,7 @@ def events(data):
     return [t for t, action in records(data["f0"], "<dI") if t >= 0]
 
 
-def atlas(data, scale, work, frames, fps):
+def atlas(data, scale, work, frames, fps, *, events=None, target=""):
     region = records(data["f6"], "<diiii")
     if len({item[1:] for item in region}) != 1:
         raise ValueError("暂不支持可变区域")
@@ -118,9 +118,14 @@ def atlas(data, scale, work, frames, fps):
         if point == last:
             continue
         u, a, b = point
-        lines.append(
-            f"{max(0, t - 0.4 / fps):.7f} crop@icon x {u},overlay@mouse x {a},overlay@mouse y {b};"
-        )
+        if events is not None:
+            events.append([n, u, a, b])
+        else:
+            lines.append(
+                f"{max(0, t - 0.4 / fps):.7f} crop@icon{target} x {u},overlay@mouse{target} x {a},overlay@mouse{target} y {b};"
+            )
         last = point
+    if events is not None:
+        return side, len(events)
     (work / "mouse.cmd").write_text("\n".join(lines))
     return side, len(lines)

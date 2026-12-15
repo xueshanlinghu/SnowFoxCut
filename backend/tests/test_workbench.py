@@ -45,7 +45,7 @@ class LinkedProjects(unittest.TestCase):
         self.path = self.root / "访谈片段.tscproj"
         self.source = self.root / "a.trec"
         self.source.write_bytes(b"source")
-        clips = [make_clip(10, 0, 100, 30), make_clip(20, 30, 12, 30)]
+        clips = [make_clip(10, 0, 100, 30), make_clip(20, 30, 150, 30)]
         scene = {"csml": {"tracks": [{"medias": clips, "trackIndex": 0}]}}
         doc = {
             "editRate": 60,
@@ -64,11 +64,21 @@ class LinkedProjects(unittest.TestCase):
             mock = patch(name, return_value=value)
             mock.start()
             self.addCleanup(mock.stop)
+
+        def quick(parts, fps, folder, jobs, task):
+            for name in (
+                "source.mp4",
+                "voice.wav",
+                "cursor.png",
+                "pointer.json",
+                "recording.json",
+            ):
+                (folder / name).touch()
+            return [[p["at"], p["offset"], p["frames"]] for p in parts]
+
         with (
-            patch(
-                "snowfoxcut.workspace.preview",
-                side_effect=lambda a, b, f, t: (f / "source.mp4").touch(),
-            ),
+            patch("snowfoxcut.quick_preview.check_streams"),
+            patch("snowfoxcut.quick_preview.prepare", side_effect=quick),
             patch("snowfoxcut.workspace.transcribe") as transcribe,
         ):
             result = workspace.open_project(self.root, self.jobs, Task("open"))
@@ -86,11 +96,74 @@ class LinkedProjects(unittest.TestCase):
     def test_open_keeps_order_and_only_retained_ranges(self):
         self.assertEqual(self.plan["frames"], 60)
         self.assertEqual(
-            [(a, n) for _, a, n in cam.geometry(self.plan)], [(100, 30), (12, 30)]
+            [(a, n) for _, a, n in cam.geometry(self.plan)], [(100, 30), (150, 30)]
         )
         self.assertEqual(self.path.read_bytes(), self.original)
         self.assertEqual((self.folder / "asr.json").read_text(), "[]")
         self.assertIsNone(cam.backup_for(self.path))
+
+    def test_invalid_second_recording_fails_before_media_processing(self):
+        doc = json.loads(self.original)
+        track = cam.track(doc)
+        clip = track["medias"][1]
+        clip["video"]["src"] = clip["audio"]["src"] = 6
+        (self.root / "b.trec").write_bytes(b"second")
+        doc["sourceBin"].append({"id": 6, "src": "b.trec", "sourceTracks": []})
+        self.path.write_text(json.dumps(doc))
+        current = self.path.read_bytes()
+        with (
+            patch(
+                "snowfoxcut.quick_preview.check_streams",
+                side_effect=[None, ValueError("音轨不支持")],
+            ) as check,
+            patch("snowfoxcut.quick_preview.run") as run,
+            patch("snowfoxcut.render.encode") as encode,
+        ):
+            with self.assertRaisesRegex(ValueError, "音轨不支持"):
+                workspace.open_project(self.path, self.jobs, Task("open"))
+            self.assertEqual(check.call_count, 2)
+            run.assert_not_called()
+            encode.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), current)
+        self.assertEqual(list(self.jobs.iterdir()), [self.folder])
+        self.assertEqual(
+            json.loads((self.folder / "edit.json").read_bytes()), self.plan
+        )
+
+    def test_preview_failure_is_terminal_and_cleans_temporary_job(self):
+        def fail(parts, fps, folder, jobs, task):
+            (folder / "source.mp4").touch()
+            raise ValueError("预览准备失败")
+
+        with (
+            patch("snowfoxcut.quick_preview.check_streams"),
+            patch("snowfoxcut.quick_preview.prepare", side_effect=fail),
+            patch("snowfoxcut.render.encode") as encode,
+        ):
+            task = Task("open")
+            task.execute(
+                lambda t: workspace.open_project(self.path, self.jobs, t, fresh=True)
+            )
+            self.assertEqual(task.snapshot()["state"], "failed")
+            self.assertIn("预览准备失败", task.snapshot()["error"])
+            encode.assert_not_called()
+        self.assertEqual(list(self.jobs.iterdir()), [self.folder])
+        self.assertEqual(self.path.read_bytes(), self.original)
+        self.assertEqual(
+            json.loads((self.folder / "edit.json").read_bytes()), self.plan
+        )
+
+    def test_existing_cached_preview_does_not_require_conversion(self):
+        self.plan.pop("recordingMap")
+        save(self.folder / "edit.json", self.plan)
+        with (
+            patch("snowfoxcut.quick_preview.prepare") as prepare,
+            patch("snowfoxcut.render.encode") as encode,
+        ):
+            result = workspace.open_project(self.path, self.jobs, Task("open"))
+            self.assertEqual(result["job"], self.folder.name)
+            prepare.assert_not_called()
+            encode.assert_not_called()
 
     def test_manual_save_then_autosave_and_reopen(self):
         self.cut()
@@ -102,7 +175,8 @@ class LinkedProjects(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), self.original)
         _, parts, _ = inspect_sources(self.path, timeline=True)
         self.assertEqual(
-            [(p["offset"], p["frames"]) for p in parts], [(100, 5), (110, 20), (12, 30)]
+            [(p["offset"], p["frames"]) for p in parts],
+            [(100, 5), (110, 20), (150, 30)],
         )
         ids = [
             n["id"]

@@ -1,5 +1,5 @@
 import { txt as tr } from "./i18n";
-import { keys } from "./platform";
+import { keys, mac } from "./platform";
 import { useTranslation } from "react-i18next";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -12,11 +12,21 @@ import {
   Redo2,
   Undo2,
 } from "lucide-react";
-import { frameAt, scrollGeometry, zoomLeft } from "./viewport";
+import { peak } from "./waveform";
+import { recordingPosition, mediaBase, type RecordingMap } from "./recording";
+import {
+  frameAt,
+  scrollGeometry,
+  zoomLeft,
+  zoomLimit,
+  selectionEdge,
+} from "./viewport";
 import { clamp, pad, time, type Sequence } from "./model";
 import type { Range } from "./editing";
 type Props = {
   linked: boolean;
+  mapping?: RecordingMap;
+  recordings?: number;
   fitKey: number;
   range: Range | null;
   setRange: (value: Range | null) => void;
@@ -40,7 +50,7 @@ type Props = {
 function paint(
   canvas: HTMLCanvasElement,
   p: Props,
-  strip: HTMLImageElement | null,
+  strips: HTMLImageElement[],
   width: number,
   scroll: number,
 ) {
@@ -54,7 +64,7 @@ function paint(
   g.scale(dpr, dpr);
   const scale = width / seq.total;
   const pos = (f: number) => f * scale - scroll;
-  const ruler = 34,
+  const ruler = 42,
     gap = 6,
     video = Math.floor((h - ruler - gap) * 0.54),
     audioY = ruler + video + gap,
@@ -64,7 +74,8 @@ function paint(
       1, 2, 5, 10, 15, 30, 60, 150, 300, 450, 900, 1800, 3600, 5400, 9000,
       18000,
     ].find((n) => n * scale >= 86) ?? 36000;
-  const minor = step % 5 === 0 ? step / 5 : step % 2 === 0 ? step / 2 : 1;
+  const minor =
+    scale >= 9 ? 1 : step % 5 === 0 ? step / 5 : step % 2 === 0 ? step / 2 : 1;
   g.font = "12px -apple-system,system-ui";
   g.textBaseline = "middle";
   for (
@@ -75,10 +86,10 @@ function paint(
     const x = Math.floor(pos(f)) + 0.5,
       big = f % step === 0;
     g.fillStyle = dark ? "#66717f" : "#c6cbd2";
-    g.fillRect(x, 34 - (big ? 10 : 5), 1, big ? 10 : 5);
+    g.fillRect(x, ruler - (big ? 8 : 4), 1, big ? 8 : 4);
     if (big && x >= 0 && x < w - (step < fps ? 62 : 36)) {
       g.fillStyle = dark ? "#c2c8d2" : "#626c7b";
-      g.fillText(time(f, fps, step < fps), x + 2, 11);
+      g.fillText(time(f, fps, step < fps), x + 2, 25);
     }
   }
   seq.clips.forEach((c, i) => {
@@ -95,14 +106,17 @@ function paint(
     g.fillStyle = dark ? "#2c3745" : "#dce4ef";
     g.fillRect(x0, ruler, x1 - x0, video);
     const tile = (video * 16) / 9;
-    if (strip?.naturalWidth) {
+    if (strips.length) {
       for (let k = Math.floor((x0 - x) / tile); x + k * tile < x1; k++) {
         const sx = x + k * tile;
         const raw = Math.min(
           c.to - 1,
           c.from + (sx - x + Math.min(tile, end - sx) / 2) / scale,
         );
-        const n = Math.max(0, Math.floor(raw / fps / 4));
+        const pos = recordingPosition(p.mapping, raw);
+        const strip = strips[pos.slot];
+        if (!strip?.naturalWidth) continue;
+        const n = Math.max(0, Math.floor(pos.frame / fps / 4));
         g.drawImage(
           strip,
           (n % 12) * 176,
@@ -130,31 +144,22 @@ function paint(
     g.fillStyle = dark ? "#213f69" : "#d8e8ff";
     g.fillRect(x0, audioY, x1 - x0, ah);
     g.fillStyle = dark ? "#79b2ff" : "#548cd9";
-    const mid = audioY + ah / 2;
     for (let px = Math.floor(x0); px < x1; px++) {
-      const off = (px - x) / scale;
-      const a = Math.max(
-        0,
-        Math.floor(((c.from + Math.max(off, 0)) / fps) * 100),
-      );
-      const b = Math.min(
-        wave.length,
-        Math.ceil((Math.min(c.to, c.from + off + 1 / scale) / fps) * 100),
-      );
-      let sum = 0,
-        count = 0;
-      for (let j = a; j < b; j++) {
-        sum += Math.pow(10, (wave[j] + 15) / 18);
-        count++;
-      }
-      let amp =
-        clamp(Math.sqrt(sum / Math.max(count, 1)), 0.02, 1) * (ah * 0.46);
-      g.fillRect(px, mid - amp, 1, Math.max(1, amp * 2));
+      const begin = c.from + Math.max(0, (px - x) / scale);
+      const stop = Math.min(c.to, c.from + (px + 1 - x) / scale);
+      const level = peak(wave, (begin * 100) / fps, (stop * 100) / fps);
+      const length = Math.max(1, level * (ah - 2));
+      g.fillRect(px, h - length, 1, length);
     }
     g.strokeStyle = dark ? "#536273" : "#b7c6d8";
     g.lineWidth = 1;
     g.strokeRect(x + 0.5, ruler + 0.5, cw - 1, video - 1);
   });
+  if (scale >= 12) {
+    g.fillStyle = dark ? "#ffffff1a" : "#17448320";
+    for (let f = Math.ceil(scroll / scale); f <= (scroll + w) / scale; f++)
+      g.fillRect(Math.round(pos(f)), ruler, 1, h - ruler);
+  }
   for (const c of seq.clips.slice(0, -1)) {
     const x = Math.round(pos(c.at + c.length));
     if (x < 0 || x > w) continue;
@@ -248,13 +253,17 @@ export function Timeline(p: Props) {
   const [height, setHeight] = useState(0);
   const [zoom, setZoom] = useState(0);
   const [left, setLeft] = useState(0);
-  const [strip, setStrip] = useState<HTMLImageElement | null>(null);
+  const [strips, setStrips] = useState<HTMLImageElement[]>([]);
   const [hover, setHover] = useState<{ x: number; label: string } | null>(null);
   const { seq, fps, frame, playing } = p;
-  const width = viewport * 2 ** zoom;
+  const limit = zoomLimit(viewport, seq.total);
+  const level = zoom >= limit - 0.0001 ? limit : zoom;
+  const width = viewport * 2 ** level;
+  const [snap, setSnap] = useState<number | null>(null);
   const scroll = clamp(left, 0, width - viewport);
   const x = (frame * width) / seq.total;
   const bar = scrollGeometry(viewport, width, scroll);
+  const headX = x - scroll;
   const grab = useRef<{ id: number; offset: number } | null>(null);
   const drag = useRef<{
     id: number;
@@ -266,6 +275,8 @@ export function Timeline(p: Props) {
     at: number;
     joint?: number;
     anchor?: number;
+    handle?: string;
+    bypass: boolean;
     moved: boolean;
   } | null>(null);
   const tick = useRef(0);
@@ -274,13 +285,22 @@ export function Timeline(p: Props) {
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
-    const img = new Image();
-    img.onload = () => setStrip(img);
-    img.src = "/" + p.job + "/strip";
+    setStrips([]);
+    const images = Array.from({ length: p.recordings ?? 1 }, (_, i) => {
+      const img = new Image();
+      img.onload = () =>
+        setStrips((old) => {
+          const next = old.slice();
+          next[i] = img;
+          return next;
+        });
+      img.src = mediaBase("/" + p.job + "/", i, !!p.recordings) + "strip";
+      return img;
+    });
     return () => {
-      img.onload = null;
+      for (const img of images) img.onload = null;
     };
-  }, [p.job]);
+  }, [p.job, p.recordings]);
   useLayoutEffect(() => {
     const canvas = ruler.current!;
     const obs = new ResizeObserver(() => {
@@ -290,17 +310,17 @@ export function Timeline(p: Props) {
     obs.observe(canvas);
     return () => obs.disconnect();
   }, []);
-  const oldSize = useRef(viewport);
+  const oldSize = useRef({ viewport, width });
   useLayoutEffect(() => {
-    if (oldSize.current !== viewport) {
-      const previous = oldSize.current;
-      setLeft((v) => (v * viewport) / previous);
-      oldSize.current = viewport;
+    const previous = oldSize.current;
+    if (previous.viewport !== viewport) {
+      setLeft((v) => clamp((v * width) / previous.width, 0, width - viewport));
     }
-  }, [viewport]);
+    oldSize.current = { viewport, width };
+  }, [viewport, width]);
   function change(z: number) {
     if (drag.current || grab.current) return;
-    const next = clamp(z, 0, 8);
+    const next = clamp(z, 0, limit);
     setLeft(zoomLeft(scroll, viewport, width, viewport * 2 ** next, x));
     setHover(null);
     setZoom(next);
@@ -327,9 +347,9 @@ export function Timeline(p: Props) {
     // A manual pan must not seek the video or snap back to a paused playhead.
   }, [frame, playing, p.active, seq]);
   useLayoutEffect(() => {
-    paint(ruler.current!, p, strip, width, scroll);
+    paint(ruler.current!, p, strips, width, scroll);
   }, [
-    strip,
+    strips,
     width,
     scroll,
     p.dark,
@@ -348,7 +368,7 @@ export function Timeline(p: Props) {
       if (drag.current || grab.current) return;
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        change(zoom + (e.deltaY < 0 ? 0.25 : -0.25));
+        change(level + (e.deltaY < 0 ? 0.25 : -0.25));
       } else if (bar.max > 0) {
         e.preventDefault();
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? viewport : 1;
@@ -361,7 +381,7 @@ export function Timeline(p: Props) {
     }
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
-  }, [zoom, viewport, scroll, x]);
+  }, [level, viewport, scroll, x, limit]);
 
   function jointAt(px: number) {
     return seq.joints.find(
@@ -377,7 +397,7 @@ export function Timeline(p: Props) {
     const joint = jointAt(xx);
     const clip = seq.clipAt(f);
     const label =
-      joint && e.clientY - rect.top > 23
+      joint && e.clientY - rect.top > 33
         ? tr("复核") +
           " " +
           pad(joint.index + 1) +
@@ -406,25 +426,38 @@ export function Timeline(p: Props) {
         tick.current = requestAnimationFrame(scrub);
     }
     d.at = now;
-    const f = frameAt(d.pixel, d.left, viewport, width, seq.total);
+    const f =
+      d.anchor !== undefined && d.moved
+        ? updateRange(d.anchor, d.pixel, d.left, d.bypass)
+        : frameAt(d.pixel, d.left, viewport, width, seq.total);
     if (f !== d.last) {
-      if (d.anchor !== undefined && d.moved)
-        updateRange(d.anchor, d.pixel, d.left);
       d.last = f;
-      p.seek(f, true);
+      if (!d.handle) p.seek(f, true);
     }
   }
-  function updateRange(anchor: number, px: number, left: number) {
-    const f = clamp(
-      Math.round(((left + clamp(px, 0, viewport)) * seq.total) / width),
-      0,
+  function updateRange(
+    anchor: number,
+    px: number,
+    left: number,
+    bypass: boolean,
+  ) {
+    const { frame: f, snapped } = selectionEdge(
+      px,
+      left,
+      viewport,
+      width,
       seq.total,
+      seq.joints,
+      bypass,
+      anchor,
     );
+    setSnap(snapped ? f : null);
     p.setRange(
       f === anchor
         ? null
         : { start: Math.min(anchor, f), end: Math.max(anchor, f) },
     );
+    return f;
   }
   function down(e: React.PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0 || drag.current || grab.current) return;
@@ -435,19 +468,29 @@ export function Timeline(p: Props) {
     const handle = (e.target as Element).closest<HTMLElement>("[data-handle]")
       ?.dataset.handle;
     const head = !handle && (e.target as Element).closest(".needle") !== null;
-    const anchor =
-      handle && p.range
-        ? handle === "start"
-          ? p.range.end
-          : p.range.start
-        : e.shiftKey
-          ? frame
-          : !head && e.clientY - rect.top >= 34
-            ? frameAt(px, scroll, viewport, width, seq.total)
-            : undefined;
+    const anchor = handle
+      ? ((handle === "start" ? p.range?.end : p.range?.start) ?? frame)
+      : e.shiftKey
+        ? frame
+        : !head && e.clientY - rect.top >= 42
+          ? selectionEdge(
+              px,
+              scroll,
+              viewport,
+              width,
+              seq.total,
+              seq.joints,
+              e.altKey,
+            ).frame
+          : undefined;
     if (!handle) p.setRange(null);
-    const joint = !head && e.clientY - rect.top > 23 ? jointAt(px) : undefined;
-    const offset = head ? px - (x - scroll) : 0;
+    const joint = !head && e.clientY - rect.top > 33 ? jointAt(px) : undefined;
+    const edge = (handle === "start" ? p.range?.start : p.range?.end) ?? frame;
+    const offset = handle
+      ? px - ((edge * width) / seq.total - scroll)
+      : head
+        ? px - (x - scroll)
+        : 0;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
     setHover(null);
@@ -462,9 +505,12 @@ export function Timeline(p: Props) {
       at: performance.now(),
       joint: handle || e.shiftKey ? undefined : joint?.index,
       anchor,
-      moved: !!handle || e.shiftKey,
+      handle,
+      bypass: e.altKey,
+      moved: !handle && e.shiftKey,
     };
-    if (head || joint) p.seek(frame, true);
+    if (handle) p.seek(frame);
+    else if (head || joint) p.seek(frame, true);
     else {
       drag.current.last = frameAt(px, scroll, viewport, width, seq.total);
       p.seek(drag.current.last);
@@ -473,6 +519,10 @@ export function Timeline(p: Props) {
   function move(e: React.PointerEvent<HTMLDivElement>) {
     const d = drag.current;
     if (!d) {
+      if ((e.target as Element).closest(".wing,.needle")) {
+        setHover(null);
+        return;
+      }
       if (!grab.current) tooltip(e);
       return;
     }
@@ -484,6 +534,7 @@ export function Timeline(p: Props) {
       Math.abs(px - d.start) < 3
     )
       return;
+    d.bypass = e.altKey;
     d.moved = true;
     d.pixel = px - d.offset;
     if (!tick.current) tick.current = requestAnimationFrame(scrub);
@@ -495,14 +546,15 @@ export function Timeline(p: Props) {
     tick.current = 0;
     if (e.type === "pointerup") {
       const px = e.clientX - ruler.current!.getBoundingClientRect().left;
-      if (d.anchor !== undefined && (d.moved || Math.abs(px - d.start) >= 3))
-        updateRange(d.anchor, px, d.left);
-      if (d.joint !== undefined && !d.moved && Math.abs(px - d.start) < 3)
-        p.select(d.joint);
-      else p.seek(frameAt(px - d.offset, d.left, viewport, width, seq.total));
-    } else {
-      p.seek(d.last);
-    }
+      const moved = d.moved || Math.abs(px - d.start) >= 3;
+      const f =
+        d.anchor !== undefined && moved
+          ? updateRange(d.anchor, px - d.offset, d.left, e.altKey)
+          : frameAt(px - d.offset, d.left, viewport, width, seq.total);
+      if (d.joint !== undefined && !moved) p.select(d.joint);
+      else if (!d.handle) p.seek(f);
+    } else if (!d.handle) p.seek(d.last);
+    setSnap(null);
     drag.current = null;
     setDragging(false);
   }
@@ -558,7 +610,9 @@ export function Timeline(p: Props) {
         {p.range ? (
           <div className="selectionTools">
             <span>
-              {time(p.range.start, fps)} – {time(p.range.end, fps)} ·{" "}
+              <span>
+                {time(p.range.start, fps)} – {time(p.range.end, fps)} ·{" "}
+              </span>
               {p.range.end - p.range.start} {tr("帧")}
             </span>
             <button
@@ -594,8 +648,8 @@ export function Timeline(p: Props) {
         <button
           title={tr("缩小")}
           aria-label={tr("缩小")}
-          disabled={zoom <= 0}
-          onClick={() => change(zoom - 1)}
+          disabled={level <= 0}
+          onClick={() => change(level - 1)}
         >
           <Minus />
         </button>
@@ -603,16 +657,16 @@ export function Timeline(p: Props) {
           type="range"
           aria-label={tr("时间线缩放")}
           min="0"
-          max="8"
-          step=".1"
-          value={zoom}
+          max={limit}
+          step="any"
+          value={level}
           onChange={(e) => change(+e.target.value)}
         />
         <button
           aria-label={tr("放大")}
           title={tr("放大")}
-          disabled={zoom >= 8}
-          onClick={() => change(zoom + 1)}
+          disabled={level >= limit}
+          onClick={() => change(level + 1)}
         >
           <Plus />
         </button>
@@ -691,27 +745,73 @@ export function Timeline(p: Props) {
               aria-valuetext={time(frame, fps)}
             />
             {p.range && (
-              <div className="rangeMask">
+              <div
+                className="rangeShade"
+                style={{
+                  left: (p.range.start * width) / seq.total - scroll,
+                  width: ((p.range.end - p.range.start) * width) / seq.total,
+                }}
+              />
+            )}
+            {(["start", "end"] as const).map((side) => {
+              const point = p.range?.[side] ?? frame;
+              const px = (point * width) / seq.total - scroll;
+              if (px < -0.5 || px > viewport + 0.5) return null;
+              const shift = side === "start" ? -1 : 1;
+              // The visible tabs dock against the centre cap. Extend hit areas away
+              // from the cap without changing the frame under the pointer.
+              const clearance =
+                Math.abs(px - headX) < 7 ? 7 - Math.abs(px - headX) : 0;
+              const tab = clamp(
+                px + (side === "start" ? -16 : 0) + shift * clearance,
+                0,
+                viewport - 16,
+              );
+              const docked = clearance > 0;
+              const label = tr(
+                side === "start" ? "拖动选区起点" : "拖动选区终点",
+              );
+              return (
                 <div
-                  className="rangeShade"
-                  style={{
-                    left: (p.range.start * width) / seq.total - scroll,
-                    width: ((p.range.end - p.range.start) * width) / seq.total,
-                  }}
+                  key={side}
+                  className="wing"
+                  data-handle={side}
+                  data-active={!!p.range}
+                  data-docked={docked}
+                  data-snap={snap === point}
+                  data-at={point}
+                  title={
+                    label +
+                    " · " +
+                    time(point, fps) +
+                    " · " +
+                    (mac ? "⌥" : "Alt") +
+                    " " +
+                    tr("暂时关闭吸附")
+                  }
+                  aria-label={label}
+                  style={{ left: px }}
                 >
-                  <div data-handle="start" title={tr("拖动选区起点")} />
-                  <div data-handle="end" title={tr("拖动选区终点")} />
+                  <span style={{ left: tab - px }}>
+                    <i />
+                  </span>
                 </div>
+              );
+            })}
+            {headX >= -0.5 && headX <= viewport + 0.5 && (
+              <div
+                aria-hidden="true"
+                className="needle"
+                style={{ left: clamp(headX, 1, viewport - 1) }}
+              >
+                <svg width="14" height="18" viewBox="0 0 14 18">
+                  <path
+                    d="M2 1H12Q14 1 14 3V10.4Q14 11.5 13.1 12.2L7 17.5L.9 12.2Q0 11.5 0 10.4V3Q0 1 2 1Z"
+                    fill="currentColor"
+                  />
+                </svg>
               </div>
             )}
-            {x - scroll >= -width / (2 * seq.total) &&
-              x - scroll <= viewport + width / (2 * seq.total) && (
-                <div
-                  aria-hidden="true"
-                  className="needle"
-                  style={{ left: clamp(x - scroll, 1, viewport - 1) }}
-                />
-              )}
           </div>
           {hover && (
             <span className="tip" style={{ left: hover.x }}>

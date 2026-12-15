@@ -153,7 +153,7 @@ def run_agent(task, cmd, *, input, timeout, **kw):
         return subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
 
 
-def encode(cmd, task, frames, step, cwd=None, offset=0, total=None):
+def encode(cmd, task, frames, step, cwd=None):
     if task is None:
         subprocess.run(cmd, cwd=cwd, check=True)
         return
@@ -166,9 +166,9 @@ def encode(cmd, task, frames, step, cwd=None, offset=0, total=None):
                 n = min(frames, int(line.split("=")[1]))
                 task.report(
                     step,
-                    min(99, int((offset + n) * 100 / (total or frames))),
-                    frame=offset + n,
-                    total=total or frames,
+                    min(99, int(n * 100 / frames)),
+                    frame=n,
+                    total=frames,
                 )
         p.stdout.close()
         if p.wait():

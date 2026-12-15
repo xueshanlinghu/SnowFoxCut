@@ -12,13 +12,19 @@ from .library import LOCAL
 WIDTH, HEIGHT, COLUMNS = 176, 99, 12
 
 
-def strip(folder: Path):
+def strip(folder: Path, frames=None, fps=None):
     target = folder / "filmstrip.jpg"
     if target.exists():
         return target
-    plan = json.loads((folder / "edit.json").read_bytes())
-    # Exactly one tile per four seconds. Limit the final frame so it belongs to the source.
-    duration = plan["frames"] / plan["fps"]
+    if frames is None:
+        plan = json.loads((folder / "edit.json").read_bytes())
+        fps = plan["fps"]
+        frames = (
+            plan["parts"][0]["sourceFrames"]
+            if plan.get("recordingMap")
+            else plan["frames"]
+        )
+    duration = frames / fps
     count = math.ceil(duration / 4)
     data = subprocess.check_output(
         [

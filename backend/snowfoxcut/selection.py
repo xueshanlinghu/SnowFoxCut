@@ -8,7 +8,7 @@ import numpy as np
 
 from . import join
 from .library import save
-from .media import HZ, envelope, pcm, spans, transcribe
+from .media import HZ, envelope, pcm, spans, timeline_audio, transcribe
 from .pacing import has_restart
 from .protection import locked
 from .render import kept
@@ -125,7 +125,7 @@ def evidence(folder, plan, left, right, types):
         # Context is bounded by existing joins: never transcribe already removed takes.
         start = max(lo, a - 5 * fps) / fps
         end = min(hi, b + 5 * fps) / fps
-        x = pcm(folder / "source.mp4", 1, start, end - start)
+        x = pcm(*timeline_audio(folder), start, end - start)
         db = envelope(x)
         pulses = noise_events(x, start, fps, a, b) if NOISE.intersection(types) else []
         if {"咳嗽", "打嗝", "开关门"}.intersection(types):

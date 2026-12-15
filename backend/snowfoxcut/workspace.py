@@ -2,99 +2,15 @@
 
 import hashlib
 import json
-import shutil
 import tempfile
 from pathlib import Path
 
-from . import cam, settings
+from . import cam, quick_preview, settings
 from .detect import detect
 from .library import save
-from .media import HZ, envelope, pause_words, pcm, transcribe
+from .media import HZ, envelope, pause_words, pcm, timeline_audio, transcribe
 from .protection import locked
-from .render import proxy
 from .sources import click_times, inspect_sources, version_of
-from .tasks import encode
-
-
-def preview(parts, fps, folder, task):
-    # Sequential ranges share a decoder. Split on reordered or repeated ranges
-    # so a presentation order such as A, B, A remains intact.
-    groups = []
-    for part in parts:
-        start = part["offset"]
-        if (
-            not groups
-            or groups[-1][0]["src"] != part["src"]
-            or groups[-1][0]["scale"] != part["scale"]
-            or groups[-1][1][-1][1] > start
-        ):
-            groups.append((part, []))
-        groups[-1][1].append((start, start + part["frames"]))
-    total = sum(p["frames"] for p in parts)
-    args = ["ffmpeg", "-nostdin", "-v", "error", "-n"]
-    graph = []
-    offset = 0
-    for i, (part, segments) in enumerate(groups):
-        work = folder if len(groups) == 1 else folder / f"part-{i}"
-        work.mkdir(exist_ok=True)
-        task.report("preview", int(offset * 100 / total), total=total, frame=offset)
-        proxy(
-            Path(part["path"]),
-            part["scale"],
-            part["sourceFrames"],
-            fps,
-            work,
-            intervals=segments,
-            task=task,
-            offset=offset,
-            total=total,
-        )
-        if len(groups) == 1:
-            return
-        args += ["-i", str(work / "source.mp4")]
-        n = sum(b - a for a, b in segments)
-        offset += n
-        graph.extend(
-            [
-                f"[{i}:v]trim=end_frame={n},setpts=N/({fps}*TB),setsar=1[v{i}]",
-                f"[{i}:a]aresample=44100,apad,atrim=end_sample={n * 44100 // fps},asetpts=N/SR/TB[a{i}]",
-            ]
-        )
-    graph.append(
-        "".join(f"[v{i}][a{i}]" for i in range(len(groups)))
-        + f"concat=n={len(groups)}:v=1:a=1[v][a]"
-    )
-    encode(
-        args
-        + [
-            "-filter_complex",
-            ";".join(graph),
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "15",
-            "-threads",
-            "6",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-movflags",
-            "+faststart",
-            str(folder / "source.mp4"),
-        ],
-        task,
-        total,
-        "combine",
-    )
-    for i in range(len(groups)):
-        shutil.rmtree(folder / f"part-{i}")
 
 
 def open_project(path, jobs, task, *, fresh=False):
@@ -123,11 +39,14 @@ def open_project(path, jobs, task, *, fresh=False):
                 for n in ("source.mp4", "asr.json", "wave.json", "initial.json")
             ):
                 continue
+            if not quick_preview.ready(folder, plan):
+                continue
             cam.guard(folder, plan)
             task.commit()
             (folder / "edit.json").touch()
             return {"job": folder.name}
     _, parts, fps = inspect_sources(path, timeline=True)
+    quick_preview.validate(parts, fps)
     stamps = cam.media_stamps(parts)
     version = version_of(path, parts)
     key = hashlib.sha256((str(path) + version).encode()).hexdigest()[:16]
@@ -165,9 +84,8 @@ def open_project(path, jobs, task, *, fresh=False):
         if backup:
             link.update(backup=str(backup), backupHash=cam.digest(backup.read_bytes()))
         save(folder / "link.json", link)
-        preview(parts, fps, folder, task)
-        task.report("wave")
-        audio = pcm(folder / "source.mp4", 1)
+        plan["recordingMap"] = quick_preview.prepare(parts, fps, folder, jobs, task)
+        audio = pcm(*timeline_audio(folder))
         if abs(len(audio) / HZ - frames / fps) > 0.08:
             raise ValueError("预览长度与工程不一致")
         save(folder / "wave.json", envelope(audio).round().astype(int).tolist())
@@ -195,7 +113,7 @@ def prepare_review(folder, plan, task):
     if plan.get("analyzed") and rows and not changed:
         return plan
     task.report("transcribe", 0)
-    audio = pcm(folder / "source.mp4", 1)
+    audio = pcm(*timeline_audio(folder))
     if len(audio) < HZ:
         raise ValueError("录音过短")
     if not rows:

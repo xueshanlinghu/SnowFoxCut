@@ -10,6 +10,7 @@ from datetime import datetime
 import numpy as np
 
 from . import PROJECT_ROOT, codex, join, paragraph, restarts, settings, takes
+from .detect import normalize
 from .library import save
 from .media import spans
 from .pacing import has_restart
@@ -47,6 +48,7 @@ def packet(plan, rows, wave, stage):
                 "id": i + 1,
                 "locked": locked(c),
                 **takes.evidence(c, plan, rows, redact),
+                **({"abandonedLead": True} if "leadFor" in c else {}),
                 **(
                     {"priorEnding": redact(c["priorEnding"])}
                     if c.get("priorEnding")
@@ -239,7 +241,7 @@ def merge(plan, result, wave, rows=()):
         c = cuts[i]
         if locked(c):
             continue
-        if c["kind"] == paragraph.KIND or "restartGap" in c:
+        if c["kind"] == paragraph.KIND or "restartGap" in c or "leadFor" in c:
             # Both model passes must accept these exact locally padded boundaries.
             confirmed = item["action"] in ("cut", "review") and all(
                 abs(item[k] * fps - c[k]) <= 0.51 for k in ("start", "end")
@@ -251,7 +253,12 @@ def merge(plan, result, wave, rows=()):
                 enabled=confirmed and not c.get("blocked"),
                 review=False,
             )
-            if not confirmed or "restartGap" in c or "takeSeries" in c:
+            if (
+                not confirmed
+                or "restartGap" in c
+                or "takeSeries" in c
+                or "leadFor" in c
+            ):
                 c["note"] = item["reason"]
             continue
         if item["kind"] == "旁人说话":
@@ -439,6 +446,64 @@ def restore_pauses(plan, baseline, checks):
     return {**plan, "cuts": cuts}
 
 
+def reconcile_expansion(plan, flags, baseline, wave, scan_flags):
+    """Resolve only a duplicate speech addition reissued as a pause expansion on audit."""
+    fps = plan["fps"]
+    for c in plan["cuts"]:
+        if (
+            not c.get("blocked")
+            or c.get("agent") != "replace"
+            or c["kind"] != "重录"
+            or locked(c)
+        ):
+            continue
+        overlaps = [
+            f
+            for f in flags
+            if f["start"] * fps < c["end"] and f["end"] * fps > c["start"]
+        ]
+        if len(overlaps) != 1:
+            continue
+        flag = overlaps[0]
+        if (
+            flag not in scan_flags
+            or flag["id"] != 0
+            or flag["kind"] != c["kind"]
+            or len(normalize(c.get("text", ""))) < 3
+            or any(
+                normalize(flag[k]) != normalize(c.get(v, ""))
+                for k, v in [("before", "text"), ("after", "after")]
+            )
+            or not normalize(flag["after"])
+            or abs(flag["end"] * fps - c["end"]) > 0.51
+            or abs(flag["start"] - c["start"] / fps) > 0.2
+        ):
+            continue
+        if not any(p["end"] == c["end"] and p["start"] > c["start"] for p in baseline):
+            continue
+        raw = round(flag["start"] * fps)
+        if any(
+            min(raw, c["start"]) < p["at"] < c["end"] for p in plan.get("parts", [])
+        ):
+            continue
+        if any(
+            other is not c and other["end"] > raw and other["start"] < c["end"]
+            for other in plan["cuts"]
+        ):
+            continue
+        # Keep the more conservative start. The two boundaries must lie in one breath.
+        low, high = sorted((raw, c["start"]))
+        samples = wave[round(low * 100 / fps) - 1 : round(high * 100 / fps) + 1]
+        if not len(samples) or np.max(samples) >= -39:
+            continue
+        c.update(
+            start=high,
+            clicks=sum(high <= t * fps < c["end"] for t in plan.get("clicks", [])),
+        )
+        c.pop("blocked", None)
+        flags.remove(flag)
+
+
 def review(folder, plan, progress, call=cli_call):
     archive = folder / "reviews" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     archive.mkdir(parents=True)
@@ -464,11 +529,14 @@ def review(folder, plan, progress, call=cli_call):
         save(archive / "paragraph-proposal.json", plan)
     plan, restart_backups = restarts.group(plan, rows, wave)
     plan = restarts.extend(plan, rows, wave, restart_backups)
+    plan = takes.trailing_take(plan, rows, wave, restart_backups)
     plan = takes.nominate(plan, rows, wave)
+    plan = restarts.abandoned_leads(plan, rows, wave)
     if restart_backups:
         save(archive / "restarts.json", plan)
     summaries = []
     flags = []
+    scan_flags = []
     for stage, message in [
         ("scan", "通读全片，查找漏剪"),
         ("audit", "复查语义和补录衔接"),
@@ -477,6 +545,7 @@ def review(folder, plan, progress, call=cli_call):
         data = packet(plan, rows, wave, stage)
         response = call(data, archive)
         if stage == "audit":
+            scan_flags = flags.copy()
             scanned = {
                 (c["start"], c["end"])
                 for c in plan["cuts"]
@@ -486,6 +555,7 @@ def review(folder, plan, progress, call=cli_call):
         flags.extend(blocked)
         summaries.append(response["summary"])
         save(archive / (stage + "-proposal.json"), plan)
+    reconcile_expansion(plan, flags, baseline, wave, scan_flags)
     plan = join.isolated_phrases(plan, rows, wave)
     plan = paragraph.reconcile(trial_cut(plan, flags, wave), backups)
     # A locally detected restart with a clear break can be difficult to judge
@@ -506,6 +576,7 @@ def review(folder, plan, progress, call=cli_call):
             c.update(enabled=True, listen=True)
             disputed.add(key)
     takes.enforce(plan)
+    restarts.guard_leads(plan)
     late = {
         (c["start"], c["end"]) for c in plan["cuts"] if c["enabled"] and not locked(c)
     } - scanned
@@ -525,6 +596,7 @@ def review(folder, plan, progress, call=cli_call):
     plan = restore_pauses(plan, baseline, checks)
     plan = restarts.finish(plan, restart_backups, wave)
     plan = takes.finish(plan, checks)
+    plan = restarts.finish_leads(plan, checks)
     if checks:
         save(archive / "join-validated.json", checks)
     list(kept(plan))

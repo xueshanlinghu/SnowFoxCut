@@ -23,7 +23,7 @@ const clock = (s: number) =>
   String(Math.floor(s % 60)).padStart(2, "0");
 const stages = {
   download: ["download"],
-  open: ["picker", "inspect", "timeline", "preview", "combine", "wave"],
+  open: ["picker", "inspect", "timeline", "preview", "wave"],
   edit: ["inspect", "transcribe", "detect", "scan", "verify", "saving"],
   render: ["picker", "render", "validate"],
 };
