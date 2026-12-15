@@ -2,7 +2,7 @@ import { txt as tr, errorText } from "./i18n";
 
 import { presetLabel } from "./PresetSelect";
 import { useEffect, useState } from "react";
-import { Sparkles, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Headphones, History, X } from "lucide-react";
 import { request, time, type Cut } from "./model";
 type Flag = { start: number; end: number; reason: string };
 type Report = {
@@ -51,8 +51,9 @@ export function Review({
   startReview,
   refresh,
 }: Props) {
-  const [report, setReport] = useState<Report>({ state: "idle" });
+  const [report, setReport] = useState<Report>({ state: "loading" });
 
+  const [expanded, setExpanded] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(false);
   const url = "/" + job + "/";
@@ -122,19 +123,36 @@ export function Review({
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape") onClose();
+        if (e.key === "Tab") {
+          const controls = Array.from(
+            e.currentTarget.querySelectorAll<HTMLElement>(
+              'button:enabled, summary, [tabindex="0"]',
+            ),
+          ).filter((el) => el.getClientRects().length > 0);
+          const first = controls[0],
+            last = controls.at(-1);
+          if (
+            first &&
+            last &&
+            (e.shiftKey ? first : last) === document.activeElement
+          ) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          }
+        }
       }}
       onClick={() => onClose()}
     >
       <section
         role="dialog"
         aria-modal="true"
-        aria-label={tr("AI 语义复核")}
+        aria-label={tr("history")}
         className="reviewDialog"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="reviewHead">
-          <Sparkles />
-          <h2>{tr("AI 语义复核")}</h2>
+          <History />
+          <h2>{tr("history")}</h2>
           {(ready || history) && (
             <small>
               {report.cuts?.length ?? 0} {tr("项建议")}
@@ -157,120 +175,160 @@ export function Review({
           key={report.state}
         >
           {running ? (
-            <p role="status">
-              {report.message}
-              {tr("… 可以关闭窗口，任务会继续运行。")}
-            </p>
+            <p role="status">{report.message}</p>
           ) : ready || history ? (
             <div className="report">
-              <small>
-                {history
-                  ? tr("上次复核 · 原录时间 · 当前剪辑可能已调整")
-                  : tr("复核完成 · 原录时间 · 尚未改动时间线")}
-              </small>
-              {report.preset && (
-                <p>
-                  <strong>{tr("choosePreset")}</strong>
-                  {presetLabel(report.preset)}
-                </p>
-              )}
-              {report.automatic && (
-                <p>
-                  <strong>{tr("自动试剪")}</strong>
-                  {tr("剪口统计", {
-                    removed: appliedCount,
-                    kept: (report.cuts?.length ?? 0) - appliedCount,
-                  })}
-                </p>
-              )}
-              {report.paragraphs && (
-                <p>
-                  <strong>{tr("整段重录")}</strong>
-                  {tr("重录统计", {
-                    checked: report.paragraphs.checked,
-                    applied: report.paragraphs.applied,
-                  })}
-                </p>
-              )}
-              {report.summary?.map((s, i) => (
-                <p key={i}>
-                  <strong>{i === 0 ? tr("初审") : tr("复查")}</strong>
-                  {s}
-                </p>
-              ))}
-              {report.joins?.length ? (
-                <>
-                  <p className="joinSummary">
-                    <strong>{tr("剪后语义校验")}</strong>
-                    {tr("校验统计", {
-                      total: report.joins.length,
-                      removed: report.joins.filter((j) => j.enabled).length,
-                      kept: report.joins.filter((j) => !j.enabled).length,
+              <div className="report-overview">
+                <h3>{tr(history ? "reviewResults" : "pendingResults")}</h3>
+                {report.automatic && (
+                  <span>
+                    {tr("reviewStats", {
+                      removed: appliedCount,
+                      kept: (report.cuts?.length ?? 0) - appliedCount,
                     })}
-                  </p>
-                  {report.joins.map((j) => (
-                    <button
-                      key={j.id}
-                      className="proposal joinResult"
-                      onClick={() => {
-                        onClose();
-                        seekSource(j.pauseOnly?.[0]?.[0] ?? j.start);
-                      }}
-                    >
-                      <span className="proposalTitle">
-                        <time>{time(j.start, fps)}</time>
-                        {j.disputed
-                          ? tr("两轮意见不同 · ")
-                          : j.late
-                            ? tr("复查新增或调整 · ")
-                            : ""}
-                        {j.pauseOnly
-                          ? tr("保留口播 · 仅剪静音 ") +
-                            (
-                              j.pauseOnly.reduce((n, [a, b]) => n + b - a, 0) /
-                              fps
-                            ).toFixed(2) +
-                            tr(" 秒")
-                          : j.enabled
-                            ? tr("通过校验")
-                            : tr("保留原录")}
-                      </span>
-                      <span>{j.reason}</span>
-                    </button>
-                  ))}
-                  <h3>{tr("最终剪口")}</h3>
-                </>
-              ) : null}
-              {report.cuts?.map((c, i) => (
-                <button
-                  className="proposal"
-                  key={i}
-                  onClick={() => {
-                    onClose();
-                    seekSource(c.start);
-                  }}
-                >
-                  <span className="proposalTitle">
-                    <time>{time(c.start, fps)}</time>
-                    <span>
-                      {tr(c.kind)} ·{" "}
-                      {c.review
-                        ? tr("待复核")
-                        : c.enabled
-                          ? tr("已剪去")
-                          : tr("已保留")}
-                      {c.listen && !isLong(c) ? tr(" · 建议试听") : ""}
-                    </span>
-                    {isLong(c) && (
-                      <span className="priorityBadge">
-                        {tr("重点试听 · 含较长讲解 · 已剪")}{" "}
-                        {((c.end - c.start) / fps).toFixed(1)} {tr("秒")}
-                      </span>
-                    )}
                   </span>
-                  <span>{c.note || c.after}</span>
-                </button>
-              ))}
+                )}
+                {report.preset && <span>{presetLabel(report.preset)}</span>}
+              </div>
+              {(report.paragraphs ||
+                !!report.summary?.length ||
+                !!report.joins?.length) && (
+                <details className="disclosure">
+                  <summary>{tr("checkDetails")}</summary>
+                  <div className="report report-analysis">
+                    {report.paragraphs && (
+                      <p>
+                        <strong>{tr("整段重录")}</strong>
+                        {tr("重录统计", {
+                          checked: report.paragraphs.checked,
+                          applied: report.paragraphs.applied,
+                        })}
+                      </p>
+                    )}
+                    {report.summary?.map((s, i) => (
+                      <p key={i}>
+                        <strong>{i === 0 ? tr("初审") : tr("复查")}</strong>
+                        {s}
+                      </p>
+                    ))}
+                    {report.joins?.length ? (
+                      <>
+                        <p className="joinSummary">
+                          <strong>{tr("剪后语义校验")}</strong>
+                          {tr("校验统计", {
+                            total: report.joins.length,
+                            removed: report.joins.filter((j) => j.enabled)
+                              .length,
+                            kept: report.joins.filter((j) => !j.enabled).length,
+                          })}
+                        </p>
+                        {report.joins.map((j) => (
+                          <button
+                            key={j.id}
+                            className="proposal joinResult"
+                            onClick={() => {
+                              onClose();
+                              seekSource(j.pauseOnly?.[0]?.[0] ?? j.start);
+                            }}
+                          >
+                            <span className="proposalTitle">
+                              <time>{time(j.start, fps)}</time>
+                              {j.disputed
+                                ? tr("两轮意见不同 · ")
+                                : j.late
+                                  ? tr("复查新增或调整 · ")
+                                  : ""}
+                              {j.pauseOnly
+                                ? tr("保留口播 · 仅剪静音 ") +
+                                  (
+                                    j.pauseOnly.reduce(
+                                      (n, [a, b]) => n + b - a,
+                                      0,
+                                    ) / fps
+                                  ).toFixed(2) +
+                                  tr(" 秒")
+                                : j.enabled
+                                  ? tr("通过校验")
+                                  : tr("保留原录")}
+                            </span>
+                            <span>{j.reason}</span>
+                          </button>
+                        ))}
+                      </>
+                    ) : null}
+                  </div>
+                </details>
+              )}
+              {!!report.cuts?.length && (
+                <div className="result-list">
+                  <h3 className="result-heading">
+                    {tr("rawTimes")}
+                    <span>{tr("previousResult")}</span>
+                  </h3>
+                  {report.cuts.map((c, i) => {
+                    const long = isLong(c);
+                    const reason = c.note || c.after;
+                    const opened = expanded === i;
+                    const Chevron = opened ? ChevronUp : ChevronDown;
+                    return (
+                      <div key={i} className="result-row">
+                        <button
+                          className="proposal"
+                          onClick={() => {
+                            onClose();
+                            seekSource(c.start);
+                          }}
+                        >
+                          <span className="proposalTitle">
+                            <time>{time(c.start, fps)}</time>
+                            <span>{tr(c.kind)}</span>
+                            {c.listen && !long && (
+                              <Headphones
+                                className="result-listen"
+                                aria-label={tr("建议试听")}
+                              />
+                            )}
+                            {long ? (
+                              <span className="priorityBadge">
+                                {tr("重点试听")} · {tr("已剪")}{" "}
+                                {((c.end - c.start) / fps).toFixed(1)}{" "}
+                                {tr("秒")}
+                              </span>
+                            ) : (
+                              <span className="result-state">
+                                {tr(
+                                  c.review
+                                    ? "待复核"
+                                    : c.enabled
+                                      ? "已剪去"
+                                      : "已保留",
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                        {reason && (
+                          <button
+                            className="result-reason"
+                            aria-expanded={opened}
+                            aria-controls={"reason-" + i}
+                            aria-label={tr("whyCut") + " " + time(c.start, fps)}
+                            title={tr("whyCut")}
+                            onClick={() => setExpanded(opened ? null : i)}
+                          >
+                            <Chevron />
+                          </button>
+                        )}
+                        {reason && (
+                          <p hidden={!opened} id={"reason-" + i}>
+                            {reason}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {!!report.flags?.length && (
                 <h3>{tr("未自动定位，请在原录核对")}</h3>
               )}
@@ -289,25 +347,15 @@ export function Review({
                   <span>{f.reason}</span>
                 </button>
               ))}
-              {history ? (
-                <p>{tr("agentUse")}</p>
-              ) : (
-                <p>{tr("新增或改动边界的删段会保留待审。")}</p>
-              )}
+              {ready && <p>{tr("新增或改动边界的删段会保留待审。")}</p>}
             </div>
           ) : (
-            <>
-              {(report.state === "failed" || report.state === "stale") && (
-                <p>{report.message}</p>
-              )}
-              <p>{tr("reviewDesc")}</p>
-              <p>{tr("agentUse")}</p>
-              <p>
-                {tr(
-                  "自动压缩无讲解的操作和等待。涉及口播或复查新增的剪口，会先拼接声音并重新转写。校验发现丢词、自然强调或证据不足时保留原录。",
-                )}
+            !error && (
+              <p role="status">
+                {report.message ||
+                  tr(report.state === "loading" ? "working" : "noHistory")}
               </p>
-            </>
+            )
           )}
           {error && <p role="alert">{errorText(error)}</p>}
         </div>
@@ -321,20 +369,18 @@ export function Review({
               {tr("回退到复核前")}
             </button>
           )}
-          <button onClick={() => onClose()}>
-            {running ? tr("后台运行") : tr("关闭")}
-          </button>
+          {running && <button onClick={onClose}>{tr("后台运行")}</button>}
           {!running && (
             <button
               className="primary"
-              disabled={disabled || waiting}
+              disabled={disabled || waiting || report.state === "loading"}
               onClick={() => act(ready ? "accept" : "review")}
             >
               {ready
                 ? tr("载入建议")
                 : history
-                  ? tr("重新复核并试剪")
-                  : tr("复核并自动试剪")}
+                  ? tr("reviewAgain")
+                  : tr("start")}
             </button>
           )}
         </div>

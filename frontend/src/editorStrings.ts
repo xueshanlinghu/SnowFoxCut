@@ -1,8 +1,4 @@
 export const summaries: Record<string, string[]> = {
-  剪口统计: [
-    "剪去 {{removed}} 处，保留 {{kept}} 处。",
-    "Removed {{removed}}, kept {{kept}}.",
-  ],
   重录统计: [
     "核对 {{checked}} 处，剪去 {{applied}} 处。",
     "Checked {{checked}}, removed {{applied}}.",
@@ -14,10 +10,6 @@ export const summaries: Record<string, string[]> = {
   长口播提示: [
     "删去的讲解超过 {{seconds}} 秒，建议重点试听。",
     "Over {{seconds}} seconds of speech removed. Listen closely.",
-  ],
-  taskDesc: [
-    "打开工程、自动剪辑和渲染时，可以在这里查看进度。",
-    "Track loading, editing and rendering here.",
   ],
 };
 export const editorStrings: Record<string, string> = {
@@ -60,27 +52,20 @@ export const editorStrings: Record<string, string> = {
   " 处原有切点": " original",
   " 处素材接缝": " joins",
   " 秒": " s",
-  "AI 建议 ·": "AI ·",
-  "AI 语义复核": "AI review",
   "Camtasia 已有切点": "Original Camtasia cut",
   "J 快退 · K 播放或暂停 · L 快进，连续按键加速":
     "J reverse · K play/pause · L forward. Repeat to speed up.",
   "J 快退，再按加速": "J reverse, repeat to accelerate",
   "K 或空格播放 / 暂停": "K or Space to play / pause",
   "L 正放，再按加速": "L forward, repeat to accelerate",
-  "… 可以关闭窗口，任务会继续运行。": "… You can close this window.",
   上一处: "Previous",
   "上一帧 ←": "Previous frame ←",
-  "上次复核 · 原录时间 · 当前剪辑可能已调整":
-    "Previous review · Source time · Edits may have changed",
   下一处: "Next",
   "下一帧 →": "Next frame →",
   "两轮意见不同 · ": "Disputed · ",
   个切点: "cuts",
   个片段: "clips",
   人声: "Voice",
-  "仅在停下重讲时剪去第一遍。连续口播时保留。":
-    "Remove the first take only if the speaker stops and restarts.",
   保留原录: "Keep source",
   "保留口播 · 仅剪静音 ": "Keep speech · Remove silence only ",
   入: "In",
@@ -102,10 +87,6 @@ export const editorStrings: Record<string, string> = {
   "取消选区 Escape": "Clear selection · Escape",
   取消选区: "Clear selection",
   只听剪掉的内容: "Play removed section",
-  "向剪辑 Agent 发送选区及前后各最多 5 秒的转写、声音特征和操作时间。重录或重复表达会额外调用一次剪辑 Agent 校验剪后转写。只在选区内自动剪切，可撤销。音视频留在本机。":
-    "The Editing Agent receives transcript, audio metrics and action times with up to 5 seconds of context on each side. Retakes and repetitions get a second check. Only the selection can be cut. You can undo the changes. Media stays local.",
-  "含较长讲解，点「选区」听删去的原话。":
-    "Long speech cut. Play Selection to hear it.",
   "回到本轮 AI 复核前的时间线？本轮开始后的调整会一并撤回。":
     "Restore the timeline before this review? This also undoes later edits.",
   回退到复核前: "Undo review",
@@ -113,10 +94,6 @@ export const editorStrings: Record<string, string> = {
   "复查新增或调整 · ": "Updated · ",
   复核: "Review",
   复核内容: "Review details",
-  "复核完成 · 原录时间 · 尚未改动时间线":
-    "Review complete · Source time · Timeline unchanged",
-  复核并自动剪切: "Review and cut",
-  复核并自动试剪: "Review and edit",
   复核项: "Review",
   对应时间线上的同号标记: "Matches the timeline marker",
   已保留: "Kept",
@@ -124,13 +101,10 @@ export const editorStrings: Record<string, string> = {
   已剪去: "Removed",
   已回到复核前的时间线: "Timeline restored",
   已撤回新增剪口: "Cut undone",
-  "已自动剪去，可恢复": "Auto-cut · Restorable",
   已载入历史建议: "Suggestions loaded",
   帧: "frames",
   延后一帧: "One frame later",
-  "建议试听 ·": "Listen ·",
   建议试听: "Listen",
-  当前保留: "Kept",
   待复核: "Pending",
   恢复初始剪辑: "Restore original timeline",
   恢复这一段: "Restore section",
@@ -143,8 +117,6 @@ export const editorStrings: Record<string, string> = {
     "Drag on video or audio to select. Drag the ruler or playhead to seek.",
   拖动选区终点: "Drag selection end",
   拖动选区起点: "Drag selection start",
-  "按添加顺序排列，时间为原录时间。点记录可定位，撤回会恢复对应片段。":
-    "Sorted by creation time. Select to jump to a cut or undo to restore it.",
   接: "J",
   提前一帧: "One frame earlier",
   撤回: "Undo",
@@ -157,30 +129,21 @@ export const editorStrings: Record<string, string> = {
   时间线缩放: "Timeline zoom",
   显示整条时间线: "Show entire timeline",
   暂停: "Pause",
-  最终剪口: "Final cuts",
   "未自动定位，请在原录核对": "Check manually in source",
   "正在核对局部声音和上下文…": "Checking audio and context…",
   没有符合条件的剪口: "No matching cuts",
   片段: "Clip",
   秒: "s",
   缩小: "Zoom out",
-  "自动压缩无讲解的操作和等待。涉及口播或复查新增的剪口，会先拼接声音并重新转写。校验发现丢词、自然强调或证据不足时保留原录。":
-    "Silent waits are shortened. Speech cuts and new suggestions are transcribed again after joining. Speech is kept if words would be lost, emphasis is natural or evidence is inconclusive.",
-  自动试剪: "Automatic edit",
   视频: "Video",
   "新增或改动边界的删段会保留待审。":
     "New and adjusted cuts are flagged for review.",
   载入建议: "Load suggestions",
-  "还没有新增剪口。在视频或波形上拖选，再按 Backspace 或使用选区 AI 复核。":
-    "No new cuts. Select part of a track and press Backspace or use AI review.",
-  "这段有哪些问题？可多选": "Select one or more issues",
   适应窗口: "Fit",
   "选区 AI 复核": "AI review",
   通过校验: "Verified",
   采用剪口: "Apply cut",
-  重新复核并试剪: "Review again",
   重点: "Priority",
-  "重点试听 · 含较长讲解 · 已剪": "Priority · Speech removed",
   重点试听: "Priority",
   静音: "Silence",
   项: "items",
@@ -195,7 +158,6 @@ export const editorStrings: Record<string, string> = {
   手动剪切: "Manual cut",
   "第一遍节选 · ": "First take · ",
   "重讲节选 · ": "Retake · ",
-  请对照原录试听: "Listen to the source",
   选区: "Selection",
   剪后试听: "Preview",
   "选区 AI": "AI selection",

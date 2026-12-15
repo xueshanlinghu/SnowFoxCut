@@ -81,7 +81,7 @@ export function PresetEditor({
   return (
     <div className="pref-content">
       <div className="pref-row">
-        <label htmlFor="preset">{t("choosePreset")}</label>
+        <label htmlFor="preset">{t("defaultPreset")}</label>
         <PresetSelect
           id="preset"
           value={active}
@@ -122,13 +122,7 @@ export function PresetEditor({
               onChange={(e) => rename(e.target.value)}
             />
           </label>
-          <small>
-            {name && invalid
-              ? t("duplicateName")
-              : builtIn
-                ? t("changedPreset")
-                : ""}
-          </small>
+          {name && invalid && <p role="alert">{t("duplicateName")}</p>}
         </div>
       )}
       {groups.map(([title, items]) => (
@@ -161,11 +155,8 @@ export function PresetEditor({
               );
             })}
           </div>
-          {title === "listenGroup" && <small>{t("thresholdHint")}</small>}
-          {title === "detectGroup" && <small>{t("detectorHint")}</small>}
         </section>
       ))}
-      <p className="pref-info">{t("presetHint")}</p>
       <div className="cc-actions">
         <button
           type="button"

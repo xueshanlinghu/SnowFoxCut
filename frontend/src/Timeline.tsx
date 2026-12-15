@@ -506,6 +506,22 @@ export function Timeline(p: Props) {
     drag.current = null;
     setDragging(false);
   }
+  const legend = [
+    ["已剪", seq.joints.length - seq.seams.length, "cutKey"],
+    ["首尾", seq.edges, "edgeKey"],
+    [
+      "待复核",
+      seq.markers.filter((m) => m.state === "待复核").length,
+      "pendingKey",
+    ],
+    [
+      "已保留",
+      seq.markers.filter((m) => m.state === "已保留").length,
+      "keptKey",
+    ],
+    ["手动", seq.markers.filter((m) => m.manual).length, "manualKey"],
+    ["建议试听", seq.markers.filter((m) => m.listen).length, "listenKey"],
+  ] as const;
   return (
     <section className="timeline">
       <div className="tools">
@@ -566,30 +582,13 @@ export function Timeline(p: Props) {
           </div>
         ) : (
           <div className="key">
-            <span>
-              {tr("已剪")} {seq.joints.length - seq.seams.length}
-            </span>
-            <span>
-              {tr("首尾")} {seq.edges}
-            </span>
-            <span>
-              {tr("待复核")}{" "}
-              {seq.markers.filter((m) => m.state === "待复核").length}
-            </span>
-            <span>
-              {tr("已保留")}{" "}
-              {seq.markers.filter((m) => m.state === "已保留").length}
-            </span>
-            {seq.markers.some((m) => m.manual) && (
-              <span className="manualKey">
-                {tr("手动")} {seq.markers.filter((m) => m.manual).length}
-              </span>
-            )}
-            {seq.markers.some((m) => m.listen) && (
-              <span className="listenKey">
-                {tr("建议试听")} {seq.markers.filter((m) => m.listen).length}
-              </span>
-            )}
+            {legend
+              .filter(([, count]) => count > 0)
+              .map(([label, count, cls]) => (
+                <span key={cls} className={cls}>
+                  {tr(label)} {count}
+                </span>
+              ))}
           </div>
         )}
         <button

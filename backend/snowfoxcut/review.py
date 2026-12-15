@@ -9,7 +9,7 @@ from datetime import datetime
 
 import numpy as np
 
-from . import PROJECT_ROOT, codex, join, paragraph, restarts, settings
+from . import PROJECT_ROOT, codex, join, paragraph, restarts, settings, takes
 from .library import save
 from .media import spans
 from .pacing import has_restart
@@ -46,6 +46,12 @@ def packet(plan, rows, wave, stage):
             {
                 "id": i + 1,
                 "locked": locked(c),
+                **takes.evidence(c, plan, rows, redact),
+                **(
+                    {"priorEnding": redact(c["priorEnding"])}
+                    if c.get("priorEnding")
+                    else {}
+                ),
                 **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
                 "quietFraction": round(float(np.mean(section < -38)), 3)
                 if len(section)
@@ -129,6 +135,17 @@ def cli_call(data, directory, *, task=None):
     return result
 
 
+def _empty_marker(item, limit):
+    return (
+        item["action"] == "review"
+        and not item["before"]
+        and not item["after"]
+        and type(item.get("start")) in (int, float)
+        and type(item.get("end")) in (int, float)
+        and 0 <= item["start"] == item["end"] <= limit
+    )
+
+
 def validate(result, plan):
     if not isinstance(result, dict) or not isinstance(result.get("summary"), str):
         raise TypeError("复核返回格式不完整")
@@ -141,7 +158,8 @@ def validate(result, plan):
     ):
         raise ValueError("建议数量或格式异常")
     limit = plan["frames"] / plan["fps"]
-    for item in items + additions:
+    valid_additions = []
+    for index, item in enumerate(items + additions):
         if (
             not isinstance(item, dict)
             or type(item.get("id")) != int
@@ -153,6 +171,12 @@ def validate(result, plan):
             for k in ("before", "after", "reason", "kind")
         ):
             raise ValueError("建议文字格式错误")
+        # An empty optional review marker cannot describe an edit. Keep the raw
+        # receipt but never treat it as an overlapping flag or a speech cut.
+        if index >= len(items):
+            if _empty_marker(item, limit):
+                continue
+            valid_additions.append(item)
         if (
             any(
                 type(item.get(k)) not in (int, float) or not math.isfinite(item[k])
@@ -165,6 +189,7 @@ def validate(result, plan):
         c["id"] != 0 or c["action"] not in ("cut", "review") for c in additions
     ):
         raise ValueError("复核遗漏或重复了剪口编号")
+    return valid_additions
 
 
 def snap(db, time, fps, frames, right):
@@ -191,7 +216,7 @@ def snap(db, time, fps, frames, right):
 
 
 def merge(plan, result, wave, rows=()):
-    validate(result, plan)
+    additions = validate(result, plan)
     proposal = copy.deepcopy(plan)
     cuts = proposal["cuts"]
     fps = plan["fps"]
@@ -226,7 +251,7 @@ def merge(plan, result, wave, rows=()):
                 enabled=confirmed and not c.get("blocked"),
                 review=False,
             )
-            if not confirmed or "restartGap" in c:
+            if not confirmed or "restartGap" in c or "takeSeries" in c:
                 c["note"] = item["reason"]
             continue
         if item["kind"] == "旁人说话":
@@ -269,7 +294,7 @@ def merge(plan, result, wave, rows=()):
                 flags.append(item)
                 c["blocked"] = True
             c.update(enabled=False, review=True)
-    for item in result["additions"]:
+    for item in additions:
         r = region(item)
         if (
             item["kind"] == paragraph.KIND
@@ -438,6 +463,8 @@ def review(folder, plan, progress, call=cli_call):
         plan, backups = paragraph.propose(plan, wave, groups, response)
         save(archive / "paragraph-proposal.json", plan)
     plan, restart_backups = restarts.group(plan, rows, wave)
+    plan = restarts.extend(plan, rows, wave, restart_backups)
+    plan = takes.nominate(plan, rows, wave)
     if restart_backups:
         save(archive / "restarts.json", plan)
     summaries = []
@@ -478,6 +505,7 @@ def review(folder, plan, progress, call=cli_call):
         ):
             c.update(enabled=True, listen=True)
             disputed.add(key)
+    takes.enforce(plan)
     late = {
         (c["start"], c["end"]) for c in plan["cuts"] if c["enabled"] and not locked(c)
     } - scanned
@@ -495,9 +523,10 @@ def review(folder, plan, progress, call=cli_call):
         disputed=disputed,
     )
     plan = restore_pauses(plan, baseline, checks)
-    if any("pauseOnly" in check for check in checks):
-        save(archive / "join-validated.json", checks)
     plan = restarts.finish(plan, restart_backups, wave)
+    plan = takes.finish(plan, checks)
+    if checks:
+        save(archive / "join-validated.json", checks)
     list(kept(plan))
     ensure_preserved(original, plan["cuts"])
     save(archive / "automatic.json", plan)

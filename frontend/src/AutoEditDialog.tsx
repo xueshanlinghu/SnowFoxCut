@@ -96,30 +96,20 @@ export function AutoEditDialog({
           </div>
           <div className="cc-body">
             <h3>{projectName}</h3>
-            <Dialog.Description>{t("confirmEditRisk")}</Dialog.Description>
+
             <section>
               {snapshot && values ? (
-                <>
-                  <div className="edit-preset">
-                    <label htmlFor="run-preset">{t("choosePreset")}</label>
-                    <PresetSelect
-                      id="run-preset"
-                      value={selected}
-                      onChange={select}
-                      presets={snapshot.presets}
-                      custom={snapshot.config.custom}
-                      disabled={pending}
-                    />
-                  </div>
-                  <small>
-                    {t("presetSummary", {
-                      clause: values.clause,
-                      sentence: values.sentence,
-                      pause: values.pause,
-                    })}
-                  </small>
-                  <small>{t("singlePreset")}</small>
-                </>
+                <div className="edit-preset">
+                  <label htmlFor="run-preset">{t("thisPreset")}</label>
+                  <PresetSelect
+                    id="run-preset"
+                    value={selected}
+                    onChange={select}
+                    presets={snapshot.presets}
+                    custom={snapshot.config.custom}
+                    disabled={pending}
+                  />
+                </div>
               ) : !error ? (
                 <p role="status">{t("working")}</p>
               ) : (
@@ -128,8 +118,20 @@ export function AutoEditDialog({
                 </button>
               )}
             </section>
-            <p>{t("confirmTimeline")}</p>
-            <p>{t(saveMode)}</p>
+            <Dialog.Description asChild>
+              <div className="edit-impact">
+                <p>{t(saveMode)}</p>
+                <p>{t("confirmEditRisk")}</p>
+              </div>
+            </Dialog.Description>
+            <details className="disclosure">
+              <summary>
+                {t(disk.linked ? "editBackupDetails" : "editDetails")}
+              </summary>
+              {values && <p>{t("presetSummary", values)}</p>}
+              <p>{t("confirmTimeline")}</p>
+              {disk.linked && <p>{t("ruleSave")}</p>}
+            </details>
             {error && <p role="alert">{error}</p>}
           </div>
           <div className="cc-actions">

@@ -23,10 +23,7 @@
   overflow-wrap: anywhere;
 }
 .edit-confirm section {
-  padding: 13px 15px;
-  margin: 15px 0;
-  background: var(--soft);
-  border-radius: 9px;
+  margin: 16px 0;
 }
 .edit-confirm label {
   font-weight: 550;
@@ -42,7 +39,7 @@
   font: inherit;
   padding: 6px 10px;
   border-radius: 7px;
-  min-width: 160px;
+  min-width: min(190px, 100%);
   max-width: 100%;
   text-overflow: ellipsis;
 }
@@ -50,14 +47,10 @@
   outline: 2px solid var(--blue);
   outline-offset: 1px;
 }
-.edit-confirm .cc-body small {
-  margin-top: 8px;
-}
-.edit-confirm .cc-body small + small,
 .edit-confirm .cc-body p + p {
   margin-top: 3px;
 }
-.edit-confirm .cc-body section + p {
+.edit-confirm .edit-impact p:first-child {
   color: var(--ink);
   font-weight: 500;
 }

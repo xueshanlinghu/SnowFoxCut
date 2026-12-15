@@ -102,13 +102,11 @@ function Progress({ q }: { q: Task }) {
           <Icon />
         </div>
         <section>
-          <strong>{title(q)}</strong>
-          <small>{q.name}</small>
-          {q.preset && (
-            <small>
-              {t("choosePreset")} · {presetLabel(q.preset)}
-            </small>
-          )}
+          <strong>
+            {title(q)}
+            {q.preset && " · " + presetLabel(q.preset)}
+          </strong>
+          {q.name && <small title={q.name}>{q.name}</small>}
         </section>
       </div>
       {run && (
@@ -139,37 +137,39 @@ function Progress({ q }: { q: Task }) {
             </small>
           )}
           {q.kind === "edit" && (
-            <ol>
-              {steps.map((s, n) => (
-                <li
-                  key={s}
-                  className={n === i ? "current" : n < i ? "past" : ""}
-                >
-                  {n < i ? (
-                    <CheckCircle2 />
-                  ) : n === i ? (
-                    <LoaderCircle className="spin" />
-                  ) : (
-                    <Circle />
-                  )}
-                  <span>
-                    {t(
-                      n === 3
-                        ? "step3"
-                        : n === 5 && q.step === "results"
-                          ? "results"
-                          : s,
+            <details className="disclosure">
+              <summary>{t("taskDetails")}</summary>
+              <ol>
+                {steps.map((s, n) => (
+                  <li
+                    key={s}
+                    className={n === i ? "current" : n < i ? "past" : ""}
+                  >
+                    {n < i ? (
+                      <CheckCircle2 />
+                    ) : n === i ? (
+                      <LoaderCircle className="spin" />
+                    ) : (
+                      <Circle />
                     )}
-                  </span>
-                </li>
-              ))}
-            </ol>
+                    <span>
+                      {t(
+                        n === 3
+                          ? "step3"
+                          : n === 5 && q.step === "results"
+                            ? "results"
+                            : s,
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </details>
           )}
-          {q.kind === "open" && <p>{t("previewOnly")}</p>}
         </>
       )}
-      {q.file && <p>{q.path || q.file}</p>}
-      {q.state === "cancelled" && <p>{t("cancelledTask")}</p>}
+      {q.file && <p title={q.path}>{q.file}</p>}
+
       {(q.error || q.disk?.error) && (
         <p role="alert">{errorText(q.error || q.disk?.error)}</p>
       )}
@@ -178,13 +178,8 @@ function Progress({ q }: { q: Task }) {
           {q.disk?.linked
             ? q.disk.dirty
               ? t("waitSave", { key: keys.save })
-              : t("ending")
+              : t("editSaved")
             : t("saveLocal")}
-        </p>
-      )}
-      {q.state === "done" && q.kind === "open" && (
-        <p>
-          {t("locked")} {t("editReady")}
         </p>
       )}
     </div>
@@ -193,13 +188,11 @@ function Progress({ q }: { q: Task }) {
 export function TaskPanel({
   tasks,
   job,
-  choose,
   review,
   restartEdit,
 }: {
   tasks: TaskController;
   job: string;
-  choose: () => void;
   review: () => void;
   restartEdit?: Command;
 }) {
@@ -258,82 +251,79 @@ export function TaskPanel({
           ) : (
             <div className="cc-progress">
               <strong>{t("none")}</strong>
-              <p>{t("taskDesc")}</p>
             </div>
           )}
-          <div className="cc-actions">
-            {!q && (
-              <button className="primary" onClick={choose}>
-                {t("open")}
-              </button>
-            )}
-            {active && (
-              <>
-                <button
-                  className="cc-stop"
-                  disabled={!q.cancellable}
-                  onClick={tasks.cancel}
-                >
-                  {t("stop")}
-                </button>
-                <Popover.Close className="primary">{t("fold")}</Popover.Close>
-              </>
-            )}
-            {q && !active && (
-              <>
-                <Popover.Close>{t("close")}</Popover.Close>
-                {q.state === "done" && q.kind === "render" && (
-                  <>
-                    <button
-                      onClick={() =>
-                        request("/" + q.job + "/reveal", {
-                          target: "video",
-                        }).catch((e) => tasks.fail(errorText(e)))
-                      }
-                    >
-                      {osText("showFile")}
-                    </button>
-                    <a
-                      target="_blank"
-                      rel="noreferrer"
-                      className="cc-link"
-                      href={"/" + q.job + "/rendered"}
-                    >
-                      {t("openVideo")}
-                    </a>
-                  </>
-                )}
-                {q.state === "done" && q.kind === "edit" && job === q.job && (
+          {q && (
+            <div className="cc-actions">
+              {active && (
+                <>
                   <button
-                    className="primary"
-                    onClick={() => {
-                      tasks.show(false);
-                      review();
-                    }}
+                    className="cc-stop"
+                    disabled={!q.cancellable}
+                    onClick={tasks.cancel}
                   >
-                    {t("history")}
+                    {t("stop")}
                   </button>
-                )}
-                {q.state === "done" &&
-                  q.job &&
-                  job !== q.job &&
-                  q.kind !== "render" && (
-                    <a className="cc-link" href={"/?job=" + q.job}>
-                      {t("goEdit")}
-                    </a>
+                  <Popover.Close className="primary">{t("fold")}</Popover.Close>
+                </>
+              )}
+              {!active && (
+                <>
+                  <Popover.Close>{t("close")}</Popover.Close>
+                  {q.state === "done" && q.kind === "render" && (
+                    <>
+                      <button
+                        onClick={() =>
+                          request("/" + q.job + "/reveal", {
+                            target: "video",
+                          }).catch((e) => tasks.fail(errorText(e)))
+                        }
+                      >
+                        {osText("showFile")}
+                      </button>
+                      <a
+                        target="_blank"
+                        rel="noreferrer"
+                        className="cc-link"
+                        href={"/" + q.job + "/rendered"}
+                      >
+                        {t("openVideo")}
+                      </a>
+                    </>
                   )}
-                {(q.state === "failed" || q.state === "cancelled") && retry && (
-                  <button
-                    className="primary"
-                    disabled={retry.disabled}
-                    onClick={retry.run}
-                  >
-                    {t("retry")}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
+                  {q.state === "done" && q.kind === "edit" && job === q.job && (
+                    <button
+                      className="primary"
+                      onClick={() => {
+                        tasks.show(false);
+                        review();
+                      }}
+                    >
+                      {t("history")}
+                    </button>
+                  )}
+                  {q.state === "done" &&
+                    q.job &&
+                    job !== q.job &&
+                    q.kind !== "render" && (
+                      <a className="cc-link" href={"/?job=" + q.job}>
+                        {t("goEdit")}
+                      </a>
+                    )}
+                  {(q.state === "failed" || q.state === "cancelled") &&
+                    retry && (
+                      <button
+                        className="primary"
+                        disabled={retry.disabled}
+                        onClick={retry.run}
+                      >
+                        {t("retry")}
+                      </button>
+                    )}
+                </>
+              )}
+            </div>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

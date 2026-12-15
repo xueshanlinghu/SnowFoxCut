@@ -142,16 +142,13 @@ function App() {
         <div className="cc-empty">
           <h2>{issue || (loaded ? t("noProject") : t("正在加载工程…"))}</h2>
           {loaded && (
-            <>
-              <p>{t("intro")}</p>
-              <button
-                className="primary"
-                disabled={tasks.busy}
-                onClick={() => tasks.submit("/open", {})}
-              >
-                {t("open")}
-              </button>
-            </>
+            <button
+              className="primary"
+              disabled={tasks.busy}
+              onClick={() => tasks.submit("/open", {})}
+            >
+              {t("open")}
+            </button>
           )}
         </div>
       </>
@@ -276,13 +273,21 @@ function Editor({
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0));
   const rate = useRef(0);
   const returnTo = useRef<number | null>(null);
-  const shown = cues
-    .map((c, i) => ({ c, i }))
-    .filter(({ c }) => matches(c, filter));
   const visible = useMemo(
     () => cues.flatMap((c, i) => (matches(c, filter) ? [i] : [])),
     [cues, filter],
   );
+  const positionInFilter = visible.indexOf(active);
+  const previousCut = visible[positionInFilter - 1];
+  const nextCut = visible[positionInFilter + 1];
+  function changeFilter(nextFilter: string) {
+    if (nextFilter === filter) return;
+    const indices = cues.flatMap((c, i) => (matches(c, nextFilter) ? [i] : []));
+    const index = upcoming(seq.points, indices, cursor.current);
+    setFilter(nextFilter);
+    if (index >= 0) select(index);
+    else if (slot !== null) seek(cursor.current, false, false);
+  }
   const scrollToItem = () =>
     requestAnimationFrame(() => {
       const item = activeRef.current,
@@ -778,7 +783,7 @@ function Editor({
       locked = !isLocked(selected);
     next[active] = { ...selected, locked };
     commit(next);
-    setBanner(t(locked ? "protectedHint" : "unlockedHint"));
+    setBanner(t(locked ? "lockOn" : "lockOff"));
   }
   function history(back: boolean) {
     if (reviewing) return;
@@ -825,7 +830,7 @@ function Editor({
       if (
         target.isContentEditable ||
         target.closest(
-          "textarea,select,input:not([type=range]),[role=menuitem]",
+          "textarea,select,summary,input:not([type=range]),[role=menuitem]",
         )
       )
         return;
@@ -934,7 +939,6 @@ function Editor({
     next: { run: () => seek(frame + 1) },
     prevCut: { run: () => jump(-1) },
     nextCut: { run: () => jump(1) },
-    review: { run: openHistory, disabled: busy },
     history: { run: openHistory },
     range: {
       run: () => {
@@ -1182,112 +1186,103 @@ function Editor({
               <RotateCcw />
             </button>
           </div>
-          <nav>
-            {[
-              "全部",
-              "重录",
-              ...(listen ? ["建议试听"] : []),
-              ...(!listen || pending ? ["待复核"] : []),
-            ].map((f) => (
-              <button
-                key={f}
-                className={filter === f ? "chosen" : ""}
-                onClick={() => {
-                  if (slot !== null) halt();
-                  setFilter(f);
-                  const next = upcoming(
-                    seq.points,
-                    cues.flatMap((c, i) => (matches(c, f) ? [i] : [])),
-                    cursor.current,
-                  );
-                  if (next >= 0) setActive(next);
-                }}
-              >
-                {t(f)}
-                {f === "重录"
-                  ? " " + retakes
-                  : f === "待复核"
-                    ? " " + pending
-                    : f === "建议试听"
-                      ? " " + listen
-                      : ""}
-                {f === "建议试听" && highlights > 0 && (
-                  <span className="priorityBadge" title={priorityTitle}>
-                    <TriangleAlert aria-hidden="true" />
-                    {t("重点")} {highlights}
-                  </span>
-                )}
-              </button>
-            ))}
-          </nav>
+          {!!cuts.length && (
+            <nav>
+              {[
+                "全部",
+                "重录",
+                ...(listen ? ["建议试听"] : []),
+                ...(!listen || pending ? ["待复核"] : []),
+              ].map((f) => (
+                <button
+                  key={f}
+                  className={filter === f ? "chosen" : ""}
+                  aria-pressed={filter === f}
+                  onClick={() => changeFilter(f)}
+                >
+                  {t(f)}
+                  {f === "重录"
+                    ? " " + retakes
+                    : f === "待复核"
+                      ? " " + pending
+                      : f === "建议试听"
+                        ? " " + listen
+                        : ""}
+                  {f === "建议试听" && highlights > 0 && (
+                    <span className="priorityBadge" title={priorityTitle}>
+                      <TriangleAlert aria-hidden="true" />
+                      {t("重点")} {highlights}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </nav>
+          )}
           {!cuts.length && (
             <div className="cc-welcome">
               <Sparkles />
-              <strong>
-                {t("ready")} · {t("clips", { n: seq.clips.length })}{" "}
-                {data.disk.sources &&
-                  " · " + t("sourceCount", { n: data.disk.sources })}
-              </strong>
-              <p>
-                {t("locked")} {t("editReady")}
-              </p>
-              <small>{t("agentUse")}</small>
+              <strong>{t("emptyCuts")}</strong>
             </div>
           )}
-          <div className="items">
-            {shown.map(({ c, i }) => (
-              <button
-                key={i}
-                ref={i === active ? activeRef : null}
-                data-state={seq.markers[i].state}
-                data-priority={c.longSpeech || undefined}
-                aria-pressed={i === active}
-                className={"item " + (i === active ? "current" : "")}
-                onClick={() => select(i)}
-              >
-                <span className="order" title={t("对应时间线上的同号标记")}>
-                  {pad(i + 1)}
-                </span>
-                <span>
-                  {t(c.kind.replace("疑似", ""))}
-                  {isLocked(c) && (
-                    <LockKeyhole
-                      className="item-lock"
-                      aria-label={t("protectedHint")}
-                    />
-                  )}
-                  {c.listen && !c.longSpeech && (
-                    <Headphones
-                      className="listenDot"
-                      aria-label={t("建议试听")}
-                    />
-                  )}
-                </span>
-                <span className="when" title={t("成片切点 · 分:秒:帧")}>
-                  {position(i)}
-                </span>
-                <span className="delta">
-                  {c.longSpeech ? (
-                    <span className="priorityBadge" title={priorityTitle}>
-                      <TriangleAlert aria-hidden="true" />
-                      {t("已剪")} {((c.end - c.start) / fps).toFixed(1)}{" "}
-                      {t("秒")}
+          {!!cuts.length && (
+            <div className="items">
+              {visible.map((i) => {
+                const c = cues[i];
+                return (
+                  <button
+                    key={i}
+                    ref={i === active ? activeRef : null}
+                    data-state={seq.markers[i].state}
+                    data-priority={c.longSpeech || undefined}
+                    aria-pressed={i === active}
+                    className={"item " + (i === active ? "current" : "")}
+                    onClick={() => select(i)}
+                  >
+                    <span className="order" title={t("对应时间线上的同号标记")}>
+                      {pad(i + 1)}
                     </span>
-                  ) : c.review ? (
-                    t("待复核")
-                  ) : c.enabled ? (
-                    "−" + ((c.end - c.start) / fps).toFixed(1) + " s"
-                  ) : (
-                    t("已保留")
-                  )}
-                </span>
-              </button>
-            ))}
-            {!!cuts.length && !shown.length && (
-              <div className="none">{t("没有符合条件的剪口")}</div>
-            )}
-          </div>
-          {selected && shown.some((s) => s.i === active) && (
+                    <span>
+                      {t(c.kind.replace("疑似", ""))}
+                      {isLocked(c) && (
+                        <LockKeyhole
+                          className="item-lock"
+                          aria-label={t("protectedHint")}
+                        />
+                      )}
+                      {c.listen && !c.longSpeech && (
+                        <Headphones
+                          className="listenDot"
+                          aria-label={t("建议试听")}
+                        />
+                      )}
+                    </span>
+                    <span className="when" title={t("成片切点 · 分:秒:帧")}>
+                      {position(i)}
+                    </span>
+                    <span className="delta">
+                      {c.longSpeech ? (
+                        <span className="priorityBadge" title={priorityTitle}>
+                          <TriangleAlert aria-hidden="true" />
+                          {t("已剪")} {((c.end - c.start) / fps).toFixed(1)}{" "}
+                          {t("秒")}
+                        </span>
+                      ) : c.review ? (
+                        t("待复核")
+                      ) : c.enabled ? (
+                        "−" + ((c.end - c.start) / fps).toFixed(1) + " s"
+                      ) : (
+                        t("已保留")
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+              {!!cuts.length && !visible.length && (
+                <div className="none">{t("没有符合条件的剪口")}</div>
+              )}
+            </div>
+          )}
+          {selected && positionInFilter >= 0 && (
             <section className="detail">
               <div className="subhead">
                 <h3>
@@ -1317,32 +1312,21 @@ function Editor({
                   {isLocked(selected) ? <LockKeyhole /> : <LockKeyholeOpen />}
                 </button>
                 <button
-                  disabled={!active}
+                  disabled={previousCut === undefined}
                   aria-label={t("上一处")}
-                  onClick={() => {
-                    setFilter("全部");
-                    select(active - 1);
-                  }}
+                  onClick={() => select(previousCut)}
                 >
                   <ChevronLeft />
                 </button>
                 <button
-                  disabled={active >= cuts.length - 1}
+                  disabled={nextCut === undefined}
                   aria-label={t("下一处")}
-                  onClick={() => {
-                    setFilter("全部");
-                    select(active + 1);
-                  }}
+                  onClick={() => select(nextCut)}
                 >
                   <ChevronRight />
                 </button>
               </div>
-              <div className="words" title={note} key={active}>
-                {priority && (
-                  <small className="priorityNotice">
-                    {t("含较长讲解，点「选区」听删去的原话。")}
-                  </small>
-                )}
+              <div className="words" key={active}>
                 <p
                   className={
                     ["重录", "重复", "补录衔接", "旁人说话"].some((k) =>
@@ -1359,30 +1343,22 @@ function Editor({
                     context?.text ||
                     t("原录停顿")}
                 </p>
-                <p>
-                  {selected.kind === "整段重录" && t("重讲节选 · ")}
-                  {(selected.after === "保留讲话前后的自然余量。"
-                    ? t(selected.after)
-                    : selected.after) ||
-                    note ||
-                    t("请对照原录试听")}
-                </p>
-                {selected.origin && selected.after && (
-                  <small>
-                    {t(selected.origin)} · {note}
-                  </small>
-                )}
-                {selected.listen && !priority && (
-                  <small className="listenNote">
-                    {t("建议试听 ·")}{" "}
-                    {selected.enabled ? t("已自动剪去，可恢复") : t("当前保留")}
-                  </small>
-                )}
-                {selected.agent && note && (
-                  <small>
-                    {t("AI 建议 ·")} {note}
-                  </small>
-                )}
+                {selected.after &&
+                  selected.after !== "保留讲话前后的自然余量。" && (
+                    <p>
+                      {selected.kind === "整段重录" && t("重讲节选 · ")}
+                      {selected.after}
+                    </p>
+                  )}
+                {note &&
+                  selected.origin !== "手动" &&
+                  note !== selected.after &&
+                  note !== selected.text && (
+                    <details className="disclosure cut-reason">
+                      <summary>{t("whyCut")}</summary>
+                      <p>{note}</p>
+                    </details>
+                  )}
               </div>
               <div className="bounds">
                 <small title={t("原录时间 · 分:秒:帧")}>{t("原录")}</small>
@@ -1411,14 +1387,28 @@ function Editor({
                 {(["原录", "选区", "剪后试听"] as Mode[]).map((kind) => (
                   <button
                     key={kind}
-                    title={kind === "选区" ? t("只听剪掉的内容") : t(kind)}
+                    title={
+                      kind === "选区"
+                        ? t(
+                            selected.enabled
+                              ? "只听剪掉的内容"
+                              : "listenSelection",
+                          )
+                        : t(kind)
+                    }
                     className={mode === kind ? "chosen" : ""}
                     onClick={() =>
                       mode === kind ? seek(seq.points[active]) : start(kind)
                     }
                   >
                     {mode === kind ? <Pause /> : <Play />}
-                    {t(kind)}
+                    {kind === "选区"
+                      ? t(
+                          selected.enabled
+                            ? "listenRemoved"
+                            : "listenSelection",
+                        )
+                      : t(kind === "原录" ? "listenSource" : "listenEdited")}
                   </button>
                 ))}
               </div>

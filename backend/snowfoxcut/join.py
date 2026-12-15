@@ -6,7 +6,7 @@ from threading import Lock
 
 import numpy as np
 
-from . import paragraph
+from . import paragraph, takes
 from .detect import normalize
 from .library import save
 from .media import HZ, pcm, spans, transcribe
@@ -214,9 +214,19 @@ def evidence(
             for r in rows
             if a / fps - 1 < r["end"] and r["start"] < b / fps + 1
         ]
+        if c.get("priorEnding"):
+            continuation["retainedLeft"] = redact(
+                transcribe_clip(edited[: round(seam * HZ)])
+            )
         items.append(
             {
                 "id": i + 1,
+                **takes.evidence(c, plan, rows, redact),
+                **(
+                    {"priorEnding": redact(c["priorEnding"])}
+                    if c.get("priorEnding")
+                    else {}
+                ),
                 **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
                 **continuation,
                 "original": redact(transcribe_clip(original)),
@@ -318,6 +328,8 @@ def verify(
         verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
         if not normalize(item["original"]) or not normalize(item["edited"]):
             verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif item.get("priorEnding") and not normalize(item.get("retainedLeft", "")):
+            verdict, reason = "unsure", "未能单独确认前一句的结尾，保留原录。"
         elif verdict != "loss" and missing_term(item):
             verdict, reason = "loss", "剪后转写缺少原来连续说出的关键词，保留原录。"
         elif (

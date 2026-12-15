@@ -275,7 +275,6 @@ body {
 }
 .cc-body p,
 .cc-progress p,
-.cc-welcome p,
 .cc-empty p {
   color: var(--muted);
   line-height: 1.7;
@@ -350,10 +349,6 @@ body {
 }
 .cc-lang svg:last-child {
   margin-left: auto;
-}
-.cc-lang small {
-  margin: 0;
-  font-weight: 400;
 }
 .cc-actions {
   justify-content: flex-end;
@@ -465,8 +460,46 @@ body {
   height: 15px;
 }
 .cc-progress p {
-  font-size: 13px;
+  font-size: 14px;
 }
+.cc-standard {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cc-standard .cc-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.cc-standard .cc-panelhead,
+.cc-standard .cc-actions {
+  flex: none;
+}
+.cc-standard:is([data-view="theme"], [data-view="language"]) {
+  width: min(390px, calc(100vw - 26px));
+}
+.cc-standard .cc-lang:first-child {
+  margin-top: 0;
+}
+.cc-standard .cc-lang:last-child,
+.cc-standard .cc-box:last-child {
+  margin-bottom: 0;
+}
+.cc-standard .cc-input {
+  padding-top: 0;
+}
+.cc-standard[data-view="render"] .cc-body {
+  padding-bottom: 10px;
+}
+.cc-standard .cc-body .brand {
+  font-size: 22px;
+  gap: 10px;
+}
+.cc-standard .cc-input input {
+  font-size: 14px;
+}
+
 .cc-welcome,
 .cc-empty {
   padding: 24px;

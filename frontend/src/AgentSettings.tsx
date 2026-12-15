@@ -127,7 +127,6 @@ export function AgentSettings({
           {t(checking ? "scanning" : "rescan")}
         </button>
       </div>
-      <small className="pref-model-hint">{t("providerHint")}</small>
       <div className="pref-grid agent-fields">
         <label>
           {t("chooseModel")}
@@ -200,7 +199,7 @@ export function AgentSettings({
         {success ? (
           <span className="pref-badge">{t("testPassed")}</span>
         ) : (
-          <small>{t("testHint")}</small>
+          env?.signed && <span className="test-cost">{t("testHint")}</span>
         )}
       </div>
       {failure && <p role="alert">{failure}</p>}
@@ -288,10 +287,9 @@ export function AgentSettings({
               </div>
             ))}
           </div>
-          <small>
-            {t("usageNote")}{" "}
-            {usage.unknown > 0 && t("usageMissing", { n: usage.unknown })}
-          </small>
+          {usage.unknown > 0 && (
+            <small>{t("usageMissing", { n: usage.unknown })}</small>
+          )}
         </section>
       )}
       <div className="cc-actions">

@@ -122,7 +122,7 @@
 }
 .pref-field {
   justify-content: space-between;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 14px;
   gap: 5px;
 }
@@ -138,7 +138,6 @@
 .pref-number small {
   min-width: 16px;
 }
-.pref-content .pref-info,
 .pref-create,
 .pref-stats {
   background: var(--soft);
@@ -149,7 +148,7 @@
 .pref-create input {
   flex: 1;
 }
-.pref-create small:not(:empty) {
+.pref-create p[role="alert"] {
   margin-top: 6px;
 }
 .pref-badge {
@@ -186,9 +185,6 @@
   background: var(--soft);
   margin: 0;
 }
-.pref-content .pref-model-hint {
-  margin-top: 6px;
-}
 .agent-fields {
   margin-top: 12px;
 }
@@ -207,9 +203,9 @@
 .test-row {
   margin-top: 12px;
 }
-.test-row small {
-  flex: 1;
-  min-width: 160px;
+.test-cost {
+  color: var(--muted);
+  font-size: 14px;
 }
 .pref-stats {
   grid-template-columns: repeat(4, 1fr);

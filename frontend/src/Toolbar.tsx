@@ -10,7 +10,6 @@ import {
   LoaderCircle,
   Sparkles,
   X,
-  Languages,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MenuBar, ProjectSwitch } from "./MenuBar";
@@ -195,6 +194,7 @@ export function Toolbar({
       setWorking(false);
     }
   }
+  const needsAction = ["render", "unsavedTitle", "conflict"].includes(dialog);
   const settings = dialog === "preferences" || dialog === "agent";
   return (
     <>
@@ -243,7 +243,6 @@ export function Toolbar({
           <TaskPanel
             tasks={tasks}
             job={job}
-            choose={() => pick()}
             review={() => commands.history?.run()}
             restartEdit={actions.start}
           />
@@ -251,15 +250,7 @@ export function Toolbar({
             <button
               className="primary cc-start"
               aria-haspopup="dialog"
-              title={
-                t("taskTip") +
-                " " +
-                (disk?.linked
-                  ? p.auto
-                    ? t("ruleSave")
-                    : t("manualDesc", { key: keys.save })
-                  : t("localOnly"))
-              }
+              title={t("taskTip")}
               disabled={actions.start?.disabled}
               onClick={actions.start?.run}
             >
@@ -288,7 +279,11 @@ export function Toolbar({
       >
         <Dialog.Portal>
           <Dialog.Overlay className="shade cc-shade" />
-          <Dialog.Content className="cc-modal" aria-describedby={undefined}>
+          <Dialog.Content
+            className="cc-modal cc-standard"
+            data-view={dialog}
+            aria-describedby={undefined}
+          >
             <div className="cc-panelhead">
               <Dialog.Title>
                 {t(
@@ -297,7 +292,7 @@ export function Toolbar({
                     : dialog === "render"
                       ? "renderTitle"
                       : dialog || "settings",
-                )}
+                ).replace(/…$/, "")}
               </Dialog.Title>
               <Dialog.Close aria-label={t("close")}>
                 <X />
@@ -306,7 +301,6 @@ export function Toolbar({
             <div className="cc-body">
               {dialog === "language" && (
                 <>
-                  <p>{t("languageDesc")}</p>
                   {["zh-CN", "en"].map((l) => (
                     <button
                       key={l}
@@ -317,17 +311,10 @@ export function Toolbar({
                         close();
                       }}
                     >
-                      <Languages />
                       {l === "en" ? "English" : "简体中文"}
-                      <small>
-                        {l === "en" ? "EN" : "ZH-CN · " + t("default")}
-                      </small>
                       {lang === l && <Check />}
                     </button>
                   ))}
-                  <small>
-                    {t("platform")} · {platformName}
-                  </small>
                 </>
               )}
               {dialog === "theme" &&
@@ -387,7 +374,7 @@ export function Toolbar({
                       <b>{t("original")}</b>
                       {disk.backup || t("createFirst")}
                     </div>
-                    <p>{t("oneBackup")}</p>
+
                     {disk.backup && (
                       <button onClick={() => reveal("backup")}>
                         <FolderOpen />
@@ -409,13 +396,11 @@ export function Toolbar({
               )}
               {dialog === "unsavedTitle" && (
                 <>
-                  <p>{t("unsavedDesc")}</p>
                   <p>{t("discardText")}</p>
                 </>
               )}
               {dialog === "render" && (
                 <>
-                  <p>{t("renderDesc")}</p>
                   <label className="cc-input">
                     {t("name")}
                     <input
@@ -427,57 +412,50 @@ export function Toolbar({
                     {t("duration")}
                     <strong>{time(duration, 30)}</strong>
                   </div>
-                  <p>
-                    {t("choosePath")} {t("snapshot")}
-                  </p>
                 </>
               )}
             </div>
-            <div className="cc-actions">
-              {dialog === "unsavedTitle" && (
-                <button
-                  className="cc-stop"
-                  disabled={working}
-                  onClick={() => leave(true)}
-                >
-                  {t("discard")}
-                </button>
-              )}
-              <Dialog.Close>
-                {t(
-                  ["render", "unsavedTitle", "conflict"].includes(dialog)
-                    ? "cancel"
-                    : "close",
+            {needsAction && (
+              <div className="cc-actions">
+                {dialog === "unsavedTitle" && (
+                  <button
+                    className="cc-stop"
+                    disabled={working}
+                    onClick={() => leave(true)}
+                  >
+                    {t("discard")}
+                  </button>
                 )}
-              </Dialog.Close>
-              {dialog === "render" && (
-                <button
-                  className="primary"
-                  disabled={busy || !file.trim() || /[\\/]/.test(file)}
-                  onClick={() => start("render", { name: file })}
-                >
-                  {t("renderGo")}
-                </button>
-              )}
-              {dialog === "unsavedTitle" && (
-                <button
-                  className="primary"
-                  disabled={working}
-                  onClick={() => leave(false)}
-                >
-                  {t("saveGo")}
-                </button>
-              )}
-              {dialog === "conflict" && (
-                <button
-                  className="primary"
-                  disabled={busy}
-                  onClick={() => start("reload")}
-                >
-                  {t("reload")}
-                </button>
-              )}
-            </div>
+                <Dialog.Close>{t("cancel")}</Dialog.Close>
+                {dialog === "render" && (
+                  <button
+                    className="primary"
+                    disabled={busy || !file.trim() || /[\\/]/.test(file)}
+                    onClick={() => start("render", { name: file })}
+                  >
+                    {t("renderGo")}
+                  </button>
+                )}
+                {dialog === "unsavedTitle" && (
+                  <button
+                    className="primary"
+                    disabled={working}
+                    onClick={() => leave(false)}
+                  >
+                    {t("saveGo")}
+                  </button>
+                )}
+                {dialog === "conflict" && (
+                  <button
+                    className="primary"
+                    disabled={busy}
+                    onClick={() => start("reload")}
+                  >
+                    {t("reload")}
+                  </button>
+                )}
+              </div>
+            )}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

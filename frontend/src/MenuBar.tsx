@@ -21,7 +21,6 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  ScanSearch,
   AudioLines,
   Headphones,
   ListChecks,
@@ -77,7 +76,6 @@ const menus: Record<string, ([string, LucideIcon] | null)[]> = {
   ],
   ai: [
     ["start", Sparkles],
-    ["review", ScanSearch],
     ["range", AudioLines],
     null,
     ["listen", Headphones],
