@@ -16,6 +16,7 @@ from . import (
     openings,
     paragraph,
     pauses,
+    repair,
     restarts,
     settings,
     takes,
@@ -113,11 +114,16 @@ def cli_call(data, directory, *, task=None):
         + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     )
     schema = SCHEMA
-    if stage in ("selection", "paragraph", "join"):
-        skill = SKILL.with_name(stage + ".md").read_text()
-        if stage == "join" and any("retainedContinuation" in x for x in data["items"]):
+    if stage in ("selection", "paragraph", "join", "repair"):
+        template = "join" if stage == "repair" else stage
+        skill = SKILL.with_name(template + ".md").read_text()
+        if stage == "repair":
+            skill += "\n" + SKILL.with_name("repair.md").read_text()
+        if template == "join" and any(
+            "retainedContinuation" in x for x in data["items"]
+        ):
             skill += "\n" + SKILL.with_name("join-paragraph.md").read_text()
-        schema = SKILL.with_name(stage + ".schema.json")
+        schema = SKILL.with_name(template + ".schema.json")
         prompt = (
             skill + "\n" + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         )
@@ -696,6 +702,9 @@ def review(folder, plan, progress, call=cli_call):
         late,
         disputed=disputed,
     )
+    repair.retry(
+        folder, plan, rows, wave, archive, call, redact, progress, checks, backups
+    )
     plan = restore_pauses(plan, baseline, checks)
     plan = restarts.finish(plan, restart_backups, wave)
     plan = takes.finish(plan, checks)
@@ -713,7 +722,11 @@ def review(folder, plan, progress, call=cli_call):
         report["paragraphs"] = {
             "checked": len(groups),
             "applied": sum(
-                c["enabled"] and (c["start"], c["end"]) in backups for c in plan["cuts"]
+                c["enabled"]
+                and c["kind"] == paragraph.KIND
+                and not locked(c)
+                and any(c["end"] == b and c["start"] >= a for a, b in backups)
+                for c in plan["cuts"]
             ),
         }
     save(archive / "report.json", report)

@@ -73,6 +73,7 @@ const other: Record<string, string[]> = {
   audit: ["复查语义和补录", "Reviewing transitions"],
   verify: ["校验剪后口播", "Checking speech"],
   join: ["剪辑 Agent 核对接缝", "Verifying joins"],
+  repair: ["复核缩小后的重录范围", "Checking shorter retake cuts"],
   saving: ["保存工程", "Saving project"],
   results: ["更新剪辑结果", "Updating timeline"],
   validate: ["校验渲染结果", "Checking video"],

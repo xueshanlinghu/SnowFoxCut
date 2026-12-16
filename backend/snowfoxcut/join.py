@@ -228,6 +228,10 @@ def evidence(
             continuation["retainedLeft"] = redact(
                 transcribe_clip(edited[: round(seam * HZ)])
             )
+        if c.get("priorEnding") and c["kind"] == paragraph.KIND:
+            continuation["retainedRight"] = redact(
+                transcribe_clip(edited[round(seam * HZ) :])
+            )
         if "opening" in c:
             opening = c["opening"]
             if opening["mode"] == "filler":
@@ -318,12 +322,14 @@ def verify(
     late=(),
     only=None,
     disputed=(),
+    repairs=None,
 ):
-    """A separate, veto-only model pass. Never expose prior reasons to the verifier."""
+    """Verify the actual joins. Only a narrower retry receives the prior loss risk."""
     indices = [
         i
         for i, c in enumerate(plan["cuts"])
-        if (only is None or (c["start"], c["end"]) in only)
+        if (repairs is None or i in repairs)
+        and (only is None or (c["start"], c["end"]) in only)
         and needs_check(c, wave, plan["fps"], late)
     ]
     if not indices:
@@ -341,8 +347,12 @@ def verify(
         seconds=5 if only is not None else 10,
         full_review=only is None,
     )
-    packet = {"stage": "join", "items": items}
-    save(archive / "join-input.json", packet)
+    stage = "join" if repairs is None else "repair"
+    if repairs is not None:
+        for item in items:
+            item["previousLoss"] = redact(repairs[item["id"] - 1])
+    packet = {"stage": stage, "items": items}
+    save(archive / f"{stage}-input.json", packet)
     answers = decisions(items, call(packet, archive))
     results = []
     for item in items:
@@ -352,6 +362,11 @@ def verify(
         verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
         if not normalize(item["original"]) or not normalize(item["edited"]):
             verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif repairs is not None and not all(
+            normalize(item.get(k, ""))
+            for k in ("removed", "retainedLeft", "retainedRight")
+        ):
+            verdict, reason = "unsure", "缩小范围后转写证据不足，保留口播。"
         elif item.get("abandonedLead") and not normalize(item["removed"]):
             verdict, reason = "unsure", "未能明确识别待删起句，保留原录。"
         elif item.get("priorEnding") and not normalize(item.get("retainedLeft", "")):
@@ -403,5 +418,5 @@ def verify(
                 "enabled": c["enabled"],
             }
         )
-    save(archive / "join-validated.json", results)
+    save(archive / f"{stage}-validated.json", results)
     return results

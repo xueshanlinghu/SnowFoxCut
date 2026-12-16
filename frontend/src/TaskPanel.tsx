@@ -34,6 +34,7 @@ function index(q: Task) {
         paragraph: "scan",
         audit: "scan",
         join: "verify",
+        repair: "verify",
         analyze: "scan",
         results: "saving",
       } as Record<string, string>
