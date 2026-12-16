@@ -3,6 +3,7 @@ export type Cut = {
   end: number;
   kind: string;
   editId?: string;
+  remainderOf?: string;
   locked?: boolean;
   created?: number;
   covered?: Cut[];

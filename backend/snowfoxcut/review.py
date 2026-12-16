@@ -9,10 +9,20 @@ from datetime import datetime
 
 import numpy as np
 
-from . import PROJECT_ROOT, codex, join, paragraph, restarts, settings, takes
+from . import (
+    PROJECT_ROOT,
+    codex,
+    join,
+    openings,
+    paragraph,
+    pauses,
+    restarts,
+    settings,
+    takes,
+)
 from .detect import normalize
 from .library import save
-from .media import spans
+from .media import pcm, spans, timeline_audio
 from .pacing import has_restart
 from .protection import ensure_preserved, locked
 from .render import kept
@@ -55,6 +65,7 @@ def packet(plan, rows, wave, stage):
                     else {}
                 ),
                 **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
+                **({"opening": c["opening"]} if "opening" in c else {}),
                 "quietFraction": round(float(np.mean(section < -38)), 3)
                 if len(section)
                 else 0,
@@ -446,6 +457,89 @@ def restore_pauses(plan, baseline, checks):
     return {**plan, "cuts": cuts}
 
 
+def reconcile_series(plan, flags, scan_flags, baseline, wave):
+    """Accept identical two-pass expansions over a pause and a redundant inner suggestion.
+
+    Only existing outer boundaries qualify. A veto at the audio join restores the
+    baseline pause, so a failed expansion cannot erase either spoken take.
+    """
+    fps = plan["fps"]
+    for first in scan_flags:
+        if first["action"] != "replace" or first["kind"] != "重录":
+            continue
+        start, end = (round(first[k] * fps) for k in ("start", "end"))
+        if not 0 < start < end < plan["frames"] or end - start > 45 * fps:
+            continue
+        matches = [
+            f
+            for f in flags
+            if f["start"] * fps < end - 0.5 and f["end"] * fps > start + 0.5
+        ]
+        if (
+            len(matches) != 2
+            or matches[0] is not first
+            or any(matches[1] is f for f in scan_flags)
+        ):
+            continue
+        last = matches[1]
+        if any(
+            first[k] != last[k] for k in ("start", "end", "action", "id", "kind")
+        ) or any(
+            not normalize(first[k]) or normalize(first[k]) != normalize(last[k])
+            for k in ("before", "after")
+        ):
+            continue
+        group = [c for c in plan["cuts"] if c["start"] < end and c["end"] > start]
+        if (
+            len(group) not in (2, 3)
+            or group[0]["start"] != start
+            or group[-1]["end"] != end
+            or group[0]["kind"] != "疑似重录"
+            or not normalize(group[0].get("text", ""))
+            or not normalize(last["before"]).startswith(normalize(group[0]["text"]))
+            or group[0].get("agent") != "replace"
+            or group[-1]["kind"] != "停顿"
+            or not any(
+                (c["start"], c["end"]) == (group[-1]["start"], end) for c in baseline
+            )
+            or any(
+                locked(c)
+                or c.get("editId")
+                or c.get("restartGap")
+                or c.get("takeSeries")
+                for c in group
+            )
+            or any(start <= p["at"] < end for p in plan.get("parts", []))
+            or min(join.quiet_near(wave, f, fps) for f in (start, end)) < 180
+        ):
+            continue
+        if len(group) == 3:
+            middle = group[1]
+            if not (
+                middle.get("added")
+                and middle["kind"] == "重录"
+                and middle["agent"] in ("review", "cut")
+                and bool(normalize(middle["text"]))
+                and normalize(middle["text"]) in normalize(last["before"])
+                and normalize(middle["after"]) == normalize(last["after"])
+            ):
+                continue
+        merged = {
+            **group[0],
+            "kind": "重录",
+            "end": end,
+            "text": last["before"],
+            "after": last["after"],
+            "note": last["reason"],
+            "clicks": sum(start <= t * fps < end for t in plan.get("clicks", [])),
+        }
+        merged.pop("blocked", None)
+        i = plan["cuts"].index(group[0])
+        plan["cuts"][i : i + len(group)] = [merged]
+        for item in matches:
+            flags.remove(item)
+
+
 def reconcile_expansion(plan, flags, baseline, wave, scan_flags):
     """Resolve only a duplicate speech addition reissued as a pause expansion on audit."""
     fps = plan["fps"]
@@ -529,6 +623,14 @@ def review(folder, plan, progress, call=cli_call):
         save(archive / "paragraph-proposal.json", plan)
     plan, restart_backups = restarts.group(plan, rows, wave)
     plan = restarts.extend(plan, rows, wave, restart_backups)
+    plan = openings.nominate(plan, rows, wave, restart_backups)
+    if timeline_audio(folder)[0].is_file():
+        plan = openings.bridge(
+            plan,
+            wave,
+            restart_backups,
+            lambda a, b: join.transcribe_clip(pcm(*timeline_audio(folder), a, b - a)),
+        )
     plan = takes.trailing_take(plan, rows, wave, restart_backups)
     plan = takes.nominate(plan, rows, wave)
     plan = restarts.abandoned_leads(plan, rows, wave)
@@ -555,6 +657,7 @@ def review(folder, plan, progress, call=cli_call):
         flags.extend(blocked)
         summaries.append(response["summary"])
         save(archive / (stage + "-proposal.json"), plan)
+    reconcile_series(plan, flags, scan_flags, baseline, wave)
     reconcile_expansion(plan, flags, baseline, wave, scan_flags)
     plan = join.isolated_phrases(plan, rows, wave)
     plan = paragraph.reconcile(trial_cut(plan, flags, wave), backups)
@@ -597,6 +700,7 @@ def review(folder, plan, progress, call=cli_call):
     plan = restarts.finish(plan, restart_backups, wave)
     plan = takes.finish(plan, checks)
     plan = restarts.finish_leads(plan, checks)
+    plan = pauses.after_review(plan, wave, rows)
     if checks:
         save(archive / "join-validated.json", checks)
     list(kept(plan))

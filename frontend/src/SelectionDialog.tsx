@@ -32,6 +32,7 @@ export function SelectionDialog({
     return () => previous?.focus({ preventScroll: true });
   }, []);
   const [picked, setPicked] = useState<string[]>([]);
+  const localOnly = picked.length === 1 && picked[0] === "长停顿";
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (!processing) return;
@@ -130,14 +131,17 @@ export function SelectionDialog({
               </div>
               {picked.includes("旁人说话") && <p>{tr("interruptionRule")}</p>}
               <div className="selection-impact" aria-live="polite">
-                <p>{tr("rangeRisk")}</p>
+                <p>{tr(localOnly ? "pauseLocal" : "rangeRisk")}</p>
                 {picked.some((k) =>
                   ["重录", "重复表达", "旁人说话"].includes(k),
                 ) && <p>{tr("extraCheck")}</p>}
               </div>
               {processing && (
                 <p role="status">
-                  {tr("正在核对局部声音和上下文…")} {elapsed} {tr("秒")}
+                  {tr(
+                    localOnly ? "checkingPause" : "正在核对局部声音和上下文…",
+                  )}{" "}
+                  {elapsed} {tr("秒")}
                 </p>
               )}
               {message && <p role="alert">{errorText(message)}</p>}
@@ -188,7 +192,7 @@ export function SelectionDialog({
               }}
             >
               {processing ? <LoaderCircle className="spin" /> : <Sparkles />}
-              {tr("selectedCut")}
+              {tr(localOnly ? "trimPauses" : "selectedCut")}
             </button>
           </div>
         )}

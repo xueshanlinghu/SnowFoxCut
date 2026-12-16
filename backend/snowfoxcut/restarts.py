@@ -116,6 +116,7 @@ def finish(plan, backups, wave):
             cuts.append(c)
             continue
         c.pop("restartGap", None)
+        c.pop("opening", None)
         if c["enabled"]:
             c["listen"] = True
             cuts.append(c)

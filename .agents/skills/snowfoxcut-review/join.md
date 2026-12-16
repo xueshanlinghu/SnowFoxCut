@@ -12,3 +12,4 @@
 - 有 priorEnding 时核对接缝前单独转写的 retainedLeft。检查原句句尾是否完整，孤立的起头是否确属下一次失败尝试，不能剪残上句或留下半截开头。
 - 仅对 takeSeries 连续重讲，比较本次 middle 和实际成片 edited，注意 following 也可能已被删除。若两遍承担相同的总结或预告作用，最后一遍换了说法，差异细节可由 earlierRetained 里确实保留的早先原话覆盖。此时在理由中引用原话。不能用其他待删段、同一话题或相同术语代替证据。若有独有步骤、条件、数字、否定、示例、风险或新承诺未被保留，判 loss。
 - abandonedLead 是重讲之前的短起头。检查删掉相邻重录后，是否还残留没有说完的主语或动词。若 removed 只是未完成的起句，edited 已独立表达完整动作，priorEnding 和 retainedLeft 也能证明未损伤上文，判 redundant。独立指令、强调、补充条件或不确定的片段保留。
+- 有 opening 时，按发声时间和独立转写的 retainedLeft、retainedRight 对照 firstAttempt 与 edited。连续相同的起头可能在合并转写中只出现一次。上句完整，长停前只有无独立信息的半截起头，后文重新开始或换了话题，判 redundant。短起头可能无法单独识别，结合原录分窗和两侧转写核实。若留下半句、剪残词或丢失独有信息，判 loss。expanded 要逐项核实后文换序表达的细节。画面变化仅作旁证。

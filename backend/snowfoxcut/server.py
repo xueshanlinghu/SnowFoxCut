@@ -87,7 +87,16 @@ def validated_cuts(items, frames, depth=0):
             raise ValueError("剪口重叠或越界")
         last = b
         c = {k: item[k] for k in ("start", "end", "enabled", "review")}
-        for key in ("kind", "text", "after", "note", "agent", "origin", "editId"):
+        for key in (
+            "kind",
+            "text",
+            "after",
+            "note",
+            "agent",
+            "origin",
+            "editId",
+            "remainderOf",
+        ):
             if key in item:
                 if not isinstance(item[key], str) or len(item[key]) > 4000:
                     raise ValueError("剪口文字无效")
@@ -504,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
                 cam.guard(folder, plan)
             background.wait(folder, plan, "audio")
             with settings.using(settings.read()):
-                if plan.get("direct"):
+                if plan.get("direct") and data.get("types") != ["长停顿"]:
                     plan = {
                         **plan,
                         "clicks": workspace.click_times(plan["parts"], plan["fps"]),

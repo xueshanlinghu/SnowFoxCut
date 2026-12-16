@@ -863,10 +863,14 @@ function Editor({
       }
     }
   }
-  function commit(next: Cut[], record = true, index = active) {
+  function commit(
+    next: Cut[],
+    record = true,
+    index = active,
+    preserveRange = false,
+  ) {
     if (waiting || reviewing) return;
     halt();
-    setRange(null);
     if (next.some((c, i) => i > 0 && next[i - 1].end > c.start)) {
       returnTo.current = null;
       setError("恢复后与其他剪口重叠，请先撤回该处后添加的剪口。");
@@ -878,6 +882,8 @@ function Editor({
       setError("至少保留一帧。");
       return;
     }
+    if (preserveRange) returnTo.current = seq.source(cursor.current);
+    else setRange(null);
     setActive(clamp(index, 0, Math.max(next.length - 1, 0)));
     if (record) {
       undo.current.push(cuts);
@@ -904,7 +910,11 @@ function Editor({
       clicks: 0,
       origin,
     }));
-    const next = insertEdits(cuts, created);
+    const next = insertEdits(
+      cuts,
+      created,
+      origin === "手动" ? "manual" : "agent",
+    );
     const idx = next.findIndex((c) => c.editId === created[0].editId);
     setFilter("全部");
     setDialog(null);
@@ -958,6 +968,7 @@ function Editor({
     if (!range) return;
     const bounds = originalRange(seq, range);
     if (
+      !types.includes("长停顿") &&
       cuts.some(
         (c) =>
           isLocked(c) &&
@@ -971,15 +982,30 @@ function Editor({
     try {
       await queue.current;
       if (failure.current) throw Error("请先保存工程");
-      const r = await request<{ edits: Cut[]; summary: string }>(
-        url + "selection",
-        { revision: rev.current, ...range, types },
-      );
+      const r = await request<{
+        edits: Cut[];
+        summary: string;
+        pauseThreshold?: number;
+        protected?: boolean;
+      }>(url + "selection", { revision: rev.current, ...range, types });
+      if (
+        !r.edits.length &&
+        types.length === 1 &&
+        r.pauseThreshold !== undefined
+      )
+        throw Error(
+          t(r.protected ? "protectedSelection" : "noLongPause", {
+            seconds: r.pauseThreshold,
+          }),
+        );
       if (!r.edits.length)
         throw Error(
           t("选区未改动。未确认问题或没有合适的剪切边界。") + r.summary,
         );
-      addEdits(r.edits, "选区 AI");
+      addEdits(
+        r.edits,
+        types.length === 1 && types[0] === "长停顿" ? "本地检测" : "选区 AI",
+      );
     } finally {
       setProcessing(false);
     }
@@ -1019,7 +1045,7 @@ function Editor({
     const next = cuts.slice(),
       locked = !isLocked(selected);
     next[active] = { ...selected, locked };
-    commit(next);
+    commit(next, true, active, true);
     setBanner(t(locked ? "lockOn" : "lockOff"));
   }
   function history(back: boolean) {

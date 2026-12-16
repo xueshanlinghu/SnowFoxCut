@@ -228,6 +228,19 @@ def evidence(
             continuation["retainedLeft"] = redact(
                 transcribe_clip(edited[: round(seam * HZ)])
             )
+        if "opening" in c:
+            opening = c["opening"]
+            if opening["mode"] == "filler":
+                removed = signal[
+                    round((opening["onset"] - 0.5) * HZ) : round(
+                        (opening["lastSound"] + 0.5) * HZ
+                    )
+                ]
+            continuation.update(
+                opening=c["opening"],
+                firstAttempt=redact(c["text"]),
+                retainedRight=redact(transcribe_clip(edited[round(seam * HZ) :])),
+            )
         items.append(
             {
                 "id": i + 1,
@@ -343,6 +356,8 @@ def verify(
             verdict, reason = "unsure", "未能明确识别待删起句，保留原录。"
         elif item.get("priorEnding") and not normalize(item.get("retainedLeft", "")):
             verdict, reason = "unsure", "未能单独确认前一句的结尾，保留原录。"
+        elif item.get("opening") and not normalize(item.get("retainedRight", "")):
+            verdict, reason = "unsure", "未能确认剪后的起句，保留原录。"
         elif verdict != "loss" and missing_term(item):
             verdict, reason = "loss", "剪后转写缺少原来连续说出的关键词，保留原录。"
         elif (

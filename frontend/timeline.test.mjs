@@ -473,3 +473,53 @@ test("First paint needs all visible sources, excludes removed clips and deduplic
   assert.deepEqual(visibleTiles(seq, map, 30, 960, 480, 480, 180), [[2, 1]]);
   assert.deepEqual(visibleTiles(seq, map, 30, 1, 0, 1, 0), []);
 });
+
+test("Backspace overrides locked and nested edits without deleting hidden time twice", () => {
+  const old = [
+    {
+      start: 10,
+      end: 15,
+      enabled: true,
+      editId: "old",
+      locked: true,
+      covered: [{ start: 11, end: 12, enabled: false, locked: true }],
+    },
+    { start: 19, end: 21, enabled: false, locked: true },
+  ];
+  const seq = compose(old, 40);
+  const manual = {
+    ...originalRange(seq, { start: 8, end: 20 }),
+    editId: "new",
+    enabled: true,
+    locked: true,
+  };
+  assert.throws(() => insertEdits(old, [manual]), /protectConflict/);
+  const updated = insertEdits(old, [manual], "manual");
+  assert.equal(compose(updated, 40).total, seq.total - 12);
+  assert.deepEqual(removeEdit(JSON.parse(JSON.stringify(updated)), "new"), old);
+});
+
+test("Partial manual override preserves the locked speech on each side through save and undo", () => {
+  const old = [{ start: 10, end: 30, enabled: false, locked: true }];
+  const manual = {
+    start: 13,
+    end: 26,
+    enabled: true,
+    editId: "a",
+    locked: true,
+  };
+  const updated = insertEdits(old, [manual], "manual");
+  assert.deepEqual(
+    updated.map((c) => [c.start, c.end, c.enabled, c.locked]),
+    [
+      [10, 13, false, true],
+      [13, 26, true, true],
+      [26, 30, false, true],
+    ],
+  );
+  assert.throws(
+    () => insertEdits(updated, [{ start: 11, end: 12, enabled: true }]),
+    /protectConflict/,
+  );
+  assert.deepEqual(removeEdit(JSON.parse(JSON.stringify(updated)), "a"), old);
+});

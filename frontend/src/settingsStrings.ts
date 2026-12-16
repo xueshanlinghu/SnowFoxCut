@@ -30,6 +30,17 @@ export const settingsStrings: Record<string, string[]> = {
     "剪去口播前可能再调用一次剪辑 Agent。",
     "Removing speech may require one more Agent call.",
   ],
+  本地检测: ["本地检测", "Local analysis"],
+  pauseLocal: [
+    "仅在本机分析波形，不消耗额度。",
+    "Analyzes the waveform locally. No quota used.",
+  ],
+  checkingPause: ["正在检测停顿…", "Checking pauses…"],
+  trimPauses: ["压缩长停顿", "Shorten long pauses"],
+  noLongPause: [
+    "未找到可安全压缩的停顿（阈值 {{seconds}} 秒）。",
+    "No pause could be safely shortened (threshold {{seconds}} s).",
+  ],
   rangeRisk: [
     "将向剪辑 Agent 发送选区及前后各最多 5 秒的转写、时间和声音特征，可能消耗额度。",
     "Shares transcripts, timings and audio metrics for the selection and up to 5 seconds on each side. May use quota.",
@@ -47,8 +58,8 @@ export const settingsStrings: Record<string, string[]> = {
     "Choose a supported reasoning effort.",
   ],
   protectedSelection: [
-    "选区内含已锁定的内容。如需重新剪辑，请先解锁。",
-    "Selection contains locked content. Unlock it before re-editing.",
+    "自动复核会跳过锁定范围。手剪可直接按 Backspace。",
+    "Automatic review skips locked ranges. Press Backspace to cut manually.",
   ],
 
   screen: ["录屏讲解", "Screen recording"],

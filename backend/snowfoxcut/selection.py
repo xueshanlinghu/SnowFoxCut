@@ -6,7 +6,7 @@ from datetime import datetime
 
 import numpy as np
 
-from . import join
+from . import join, pauses, settings
 from .library import save
 from .media import HZ, envelope, pcm, spans, timeline_audio, transcribe
 from .pacing import has_restart
@@ -287,12 +287,17 @@ def analyze(folder, plan, data, call=cli_call):
         raise ValueError("请选择问题类型")
     if data["end"] - data["start"] > plan["fps"] * 90:
         raise ValueError("选区复核一次最多 90 秒，请缩小选区。")
-    packet = evidence(folder, plan, data["start"], data["end"], types)
+    bounds = [(a, b) for a, b, _, _ in ranges(plan, data["start"], data["end"])]
+    semantic = [t for t in types if t != "长停顿"]
     directory = folder / "selections" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     directory.mkdir(parents=True)
-    result = call(packet, directory)
     wave = np.asarray(load(folder / "wave.json"))
-    edits = resolve(plan, packet, result, wave)
+    edits = []
+    result = {"summary": ""}
+    if semantic:
+        packet = evidence(folder, plan, data["start"], data["end"], semantic)
+        result = call(packet, directory)
+        edits = resolve(plan, packet, result, wave)
     targets = {(e["start"], e["end"]) for e in edits if e["kind"] in join.SPEECH}
     summary = str(result["summary"])[:400]
     if targets:
@@ -326,5 +331,21 @@ def analyze(folder, plan, data, call=cli_call):
             veto = {(c["start"], c["end"]) for c in rejected}
             edits = [e for e in edits if (e["start"], e["end"]) not in veto]
             summary = "剪后校验保留了部分口播。" + rejected[0]["reason"]
+    detail = {}
+    if "长停顿" in types:
+        local, protected = pauses.trim(
+            plan, wave, load(folder / "asr.json"), bounds, edits
+        )
+        edits = sorted(edits + local, key=lambda e: e["start"])
+        detail = {"pauseThreshold": settings.values()["pause"], "protected": protected}
+        save(directory / "pauses.json", {**detail, "bounds": bounds, "edits": local})
+        if local:
+            summary = f"已压缩 {len(local)} 处长停顿。" + summary
+        elif not edits:
+            summary += (
+                "停顿与锁定剪口重叠。"
+                if protected
+                else f"未找到可安全压缩的停顿（阈值 {detail['pauseThreshold']} 秒）。"
+            )
     save(directory / "validated.json", edits)
-    return {"edits": edits, "summary": summary}
+    return {"edits": edits, "summary": summary, **detail}
