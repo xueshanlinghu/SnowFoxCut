@@ -184,6 +184,7 @@ export const editorStrings: Record<string, string> = {
   重录: "Retake",
   停顿: "Pause",
   重复: "Repeat",
+  短杂音: "brief noise",
   吞咽口水: "Swallow",
   咳嗽: "Cough",
   打嗝: "Hiccup",

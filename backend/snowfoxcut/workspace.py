@@ -5,11 +5,11 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import asr, background, cam, glossary, quick_preview, settings
+from . import asr, background, cam, glossary, pauses, quick_preview, settings
 from .detect import detect
 from .library import save
 from .media import HZ, envelope, pause_words, pcm, timeline_audio, transcribe
-from .protection import locked, preserve_inserts
+from .protection import inserts, locked, preserve_inserts
 from .sources import click_times, inspect_sources, version_of
 
 
@@ -173,6 +173,8 @@ def prepare_review(folder, plan, task):
         plan["frames"],
         recheck=recheck,
     )
+    if inserts(plan):
+        candidates = pauses.after_inserts(plan, envelope(audio), candidates)
     retained = [c for c in plan["cuts"] if not changed or locked(c) or c.get("editId")]
     extra = [
         c

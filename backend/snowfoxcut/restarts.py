@@ -221,6 +221,62 @@ def _opening(rows, wave, gaps, left, right, fps):
             return frame, first, again, prev["text"]
 
 
+def phrase(rows, gaps, left, right, fps):
+    """Try a full breath group before a restart, even if ASR joined two clauses.
+
+    Approximate a split inside a row only for matching. The frame comes from
+    the waveform and the Agent must check the actual trial before application.
+    """
+
+    def text(start, stop):
+        windows = {}
+        for row in rows:
+            a, b = row["start"], row["end"]
+            if (
+                b <= start + 0.04
+                or a >= stop - 0.04
+                or b <= a
+                or (b > stop + 0.15 and stop == left)
+            ):
+                continue
+            value = normalize(row["text"])
+            if not windows.get(row["window"]) and a > start + 0.48:
+                continue
+            if a < start - 0.1:
+                value = value[round((start - a) / (b - a) * len(value)) :]
+            if b > stop + 0.1:
+                value = value[
+                    : round((stop - max(a, start)) / (b - max(a, start)) * len(value))
+                ]
+            windows.setdefault(row["window"], []).append(value)
+        return max(("".join(v) for v in windows.values()), key=len, default="")
+
+    following = text(right, right + 12)
+    if len(following) < 7:
+        return None
+    for a, b in reversed(gaps):
+        if b - a < 0.18 or not 0.5 <= left - b <= 10:
+            continue
+        first = text(b, left)
+        if len(first) < 7:
+            continue
+        blocks = [
+            m
+            for m in SequenceMatcher(
+                None, first, following[: len(first) + 12], autojunk=False
+            ).get_matching_blocks()
+            if m.size >= 2
+        ]
+        if len(blocks) < 2 or blocks[0].b > 5 or max(m.size for m in blocks) < 4:
+            continue
+        if sum(m.size for m in blocks) < max(7, len(first) * 0.42):
+            continue
+        previous = text(max(0, a - 4), a)
+        if previous:
+            return round((b - 0.06) * fps), first, following, previous
+    return None
+
+
 def extend(plan, rows, wave, backups):
     """Promote a pause to a reversible restart candidate before either agent vote."""
     fps = plan["fps"]
@@ -233,7 +289,9 @@ def extend(plan, rows, wave, backups):
         for l, r in gaps:
             if r - l < minimum or not l <= c["start"] / fps < c["end"] / fps <= r:
                 continue
-            match = _opening(rows, wave, gaps, l, r, fps)
+            match = _opening(rows, wave, gaps, l, r, fps) or phrase(
+                rows, gaps, l, r, fps
+            )
             if not match:
                 break
             start, first, again, previous = match

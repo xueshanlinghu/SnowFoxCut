@@ -2,16 +2,15 @@
 
 import itertools
 import math
-from datetime import datetime
 
 import numpy as np
 
-from . import asr, join, pauses, settings
+from . import asr, join, pauses, selection_log, settings
 from . import selection_speech as speech
 from .library import save
 from .media import HZ, envelope, pcm, spans, timeline_audio, transcribe
 from .pacing import has_restart
-from .protection import locked
+from .protection import locked, overlaps
 from .render import kept
 from .review import cli_call, load, redact, snap
 
@@ -210,7 +209,7 @@ def group_sounds(edits, packet):
     return out
 
 
-def resolve(plan, packet, result, db):
+def resolve(plan, packet, result, db, trace=None):
     if (
         not isinstance(result, dict)
         or not isinstance(result.get("cuts"), list)
@@ -221,10 +220,22 @@ def resolve(plan, packet, result, db):
     edits = []
     for item in result["cuts"]:
         kind = item["kind"]
+        entry = {
+            "kind": kind,
+            "proposed": [item.get("start"), item.get("end")],
+            "confirmed": item.get("confirmed"),
+            "reason": redact(str(item.get("reason", "")))[:400],
+        }
+        if trace is not None:
+            trace.append(entry)
         if kind not in packet["types"] or item["confirmed"] is not True:
+            entry["decision"] = (
+                "agent_unconfirmed" if kind in packet["types"] else "type_not_selected"
+            )
             continue
         l, r = item["start"], item["end"]
         if type(l) != int or type(r) != int or r <= l:
+            entry["decision"] = "invalid_frames"
             continue
         segment = next(
             (
@@ -235,29 +246,39 @@ def resolve(plan, packet, result, db):
             None,
         )
         if segment is None:
+            entry["decision"] = "outside_selection"
             continue
         if kind in NOISE:
             if not any(q["start"] == l and q["end"] == r for q in segment["pulses"]):
+                entry["decision"] = "unknown_pulse"
                 continue
             if kind == "吞咽口水" and not any(
                 q["start"] == l and q["end"] == r and not q.get("isolated")
                 for q in segment["pulses"]
             ):
+                entry["decision"] = "isolated_sound"
                 continue
             if any(
                 q["start"] == l and q["end"] == r and q.get("isolated")
                 for q in segment["pulses"]
             ) and any(a * fps < r and b * fps > l for a, b, _ in segment["rows"]):
+                entry["decision"] = "contains_words"
                 continue
             if any(l <= t * fps < r for t in segment["actions"]):
+                entry["decision"] = "mouse_action"
                 continue
         else:
             interruption = kind == "旁人说话" or (
-                kind == "重录" and "旁人说话" in packet["types"]
+                kind == "重录"
+                and "旁人说话" in packet["types"]
+                and not packet.get("scope")
             )
             if interruption and item.get("restart") is not True:
+                entry["decision"] = "no_restart"
                 continue
-            if kind in speech.SPEECH and speech.candidate_for(packet, l, r):
+            if kind in speech.SPEECH and (
+                speech.candidate_for(packet, l, r) or speech.retake_for(packet, l, r)
+            ):
                 a, b = l, r
             else:
                 a = snap(db, l / fps, fps, plan["frames"], False)
@@ -268,24 +289,37 @@ def resolve(plan, packet, result, db):
                     plan["frames"],
                     kind in ("旁人说话", "重录", "重复表达"),
                 )
+            entry["adjusted"] = [a, b]
             if (
                 a is None
                 or b is None
                 or not segment["bounds"][0] <= a < b <= segment["bounds"][1]
             ):
+                entry["decision"] = (
+                    "no_quiet_start"
+                    if a is None
+                    else "no_quiet_end"
+                    if b is None
+                    else "unsafe_bounds"
+                )
                 continue
             l, r = a, b
             if interruption and not has_restart(segment, l / fps, r / fps):
+                entry["decision"] = "restart_not_verified"
                 continue
             if kind == "长停顿":
                 sound = db[round(l * 100 / fps) : round(r * 100 / fps)]
                 if not len(sound) or np.max(sound) > -39:
+                    entry["decision"] = "not_quiet"
                     continue
         if any(c["start"] < r and l < c["end"] for c in edits):
+            entry["decision"] = "overlapping_proposal"
             continue
         if any(locked(c) and c["start"] < r and l < c["end"] for c in plan["cuts"]):
+            entry["decision"] = "locked"
             continue
         bridge = speech.candidate_for(packet, l, r) if kind in speech.SPEECH else None
+        entry["decision"] = "candidate"
         edits.append(
             {
                 "start": l,
@@ -306,7 +340,96 @@ def resolve(plan, packet, result, db):
     ]
 
 
+GROUPS = {
+    "speech": speech.SPEECH,
+    "pause": {"长停顿"},
+    "noise": NOISE | {"旁人说话", "短杂音"},
+}
+
+
+def scope(data):
+    """An explicit pause-only request stays entirely local."""
+    mode = data.get("scope")
+    if mode is None:
+        return data
+    groups = data.get("groups", [])
+    if (
+        mode not in ("all", "focus")
+        or not isinstance(groups, list)
+        or not all(isinstance(group, str) and group in GROUPS for group in groups)
+        or (mode == "focus" and not groups)
+    ):
+        raise ValueError("请选择问题类型")
+    keys = list(GROUPS) if mode == "all" else list(dict.fromkeys(groups))
+    requested = set().union(*(GROUPS[k] for k in keys))
+    return {
+        **data,
+        "groups": keys,
+        "types": ["长停顿"] if keys == ["pause"] else list(TYPES),
+        "priority": sorted(requested),
+    }
+
+
+def focused_trials(packet, result):
+    """Confirm a full retake by listening to its actual join, even after a weak first vote."""
+    priority = set(packet.get("priority", []))
+    if (
+        not priority.intersection(speech.SPEECH)
+        or not isinstance(result, dict)
+        or not isinstance(result.get("cuts"), list)
+    ):
+        return result
+    items = []
+    for c in result["cuts"]:
+        if c.get("kind") in speech.SPEECH and c.get("restart") is True:
+            matches = [
+                r
+                for r in packet.get("retakes", [])
+                if r["start"] <= c["start"] < c["end"] <= r["resume"]
+            ]
+            if len(matches) == 1:
+                c = {
+                    **c,
+                    "start": matches[0]["start"],
+                    "end": matches[0]["end"],
+                    "confirmed": True,
+                }
+            elif not c.get("confirmed"):
+                c = {**c, "confirmed": True}
+        items.append(c)
+    # A missed long restart still gets a second, independent join check.
+    for r in packet.get("retakes", []):
+        if not any(overlaps(r, c) for c in items):
+            items.append(
+                {
+                    **r,
+                    "kind": "重录",
+                    "confirmed": True,
+                    "restart": True,
+                    "reason": "长停顿后重新起句，已核对剪后衔接。",
+                    "before": r["first"],
+                    "after": r["again"],
+                }
+            )
+    for bridge in packet.get("joins", []):
+        c = bridge.get("candidate")
+        if c and not any(overlaps(c, item) for item in items):
+            items.append(
+                {
+                    **c,
+                    "confirmed": True,
+                    "kind": speech.FRAGMENT,
+                    "restart": True,
+                    "reason": "切点前有独立短声，按剪后衔接核对。",
+                    "before": c["isolated"],
+                    "after": bridge["right"],
+                }
+            )
+    return {**result, "cuts": items}
+
+
 def analyze(folder, plan, data, call=cli_call):
+    data = scope(data)
     types = data["types"]
     if not isinstance(types, list) or not types or not all(t in TYPES for t in types):
         raise ValueError("请选择问题类型")
@@ -314,17 +437,65 @@ def analyze(folder, plan, data, call=cli_call):
         raise ValueError("选区复核一次最多 90 秒，请缩小选区。")
     bounds = [(a, b) for a, b, _, _ in ranges(plan, data["start"], data["end"])]
     semantic = [t for t in types if t != "长停顿"]
-    directory = folder / "selections" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    directory.mkdir(parents=True)
+    with selection_log.recording(folder, plan, data, bounds) as (
+        directory,
+        log,
+        result,
+    ):
+        result.update(
+            _review(folder, plan, data, call, semantic, bounds, directory, log)
+        )
+    return result
+
+
+def _review(folder, plan, data, call, semantic, bounds, directory, log):
+    types = data["types"]
     wave = np.asarray(load(folder / "wave.json"))
     edits = []
     checks = []
     result = {"summary": ""}
+    packet = {}
+    focused = data.get("scope") == "focus"
+    priority = set(data.get("priority", [])) if focused else set()
+    options = []
     if semantic:
         packet = evidence(folder, plan, data["start"], data["end"], semantic)
+        if set(semantic) & speech.SPEECH:
+            packet["retakes"] = speech.retakes(plan, packet, wave)
         packet["transcriber"] = settings.current().get("transcriber", "whisper")
+        log["stage"] = "agent"
+        log["retakeRanges"] = [
+            [c["start"], c["end"]] for c in packet.get("retakes", [])
+        ]
+        if data.get("scope"):
+            packet.update(scope=data["scope"], priority=sorted(priority))
         result = call(packet, directory)
-        edits = resolve(plan, packet, result, wave)
+        log["stage"] = "resolve"
+        trial_result = focused_trials(packet, result)
+        if trial_result != result:
+            log["initialRanges"] = [
+                [c.get("start"), c.get("end"), c.get("confirmed")]
+                for c in result["cuts"]
+            ]
+        if (
+            focused
+            and isinstance(trial_result, dict)
+            and isinstance(trial_result.get("cuts"), list)
+        ):
+            trial_result = {
+                **trial_result,
+                "cuts": sorted(
+                    trial_result["cuts"], key=lambda c: c["kind"] not in priority
+                ),
+            }
+        edits = resolve(plan, packet, trial_result, wave, log["candidates"])
+        if "短杂音" in priority:
+            for pulse in pulse_options(plan, packet):
+                if not any(overlaps(pulse, c) for c in edits):
+                    edits.append(pulse)
+        if focused:
+            options = [e for e in edits if e["kind"] not in priority]
+            edits = [e for e in edits if e["kind"] in priority]
     targets = {(e["start"], e["end"]) for e in edits if e["kind"] in join.SPEECH}
     summary = str(result["summary"])[:400]
     if targets:
@@ -337,6 +508,9 @@ def analyze(folder, plan, data, call=cli_call):
                     {
                         **e,
                         "enabled": True,
+                        "selectionRetake": speech.retake_for(
+                            packet, e["start"], e["end"]
+                        ),
                         "selectionSeam": speech.candidate_for(
                             packet, e["start"], e["end"]
                         ),
@@ -346,6 +520,7 @@ def analyze(folder, plan, data, call=cli_call):
                 key=lambda c: c["start"],
             ),
         }
+        log["stage"] = "join"
         checks = join.verify(
             folder,
             trial,
@@ -361,60 +536,175 @@ def analyze(folder, plan, data, call=cli_call):
             lambda _: None,
             only=targets,
         )
+        log["joinChecks"] = checks
         rejected = [c for c in checks if not c["enabled"]]
         if rejected:
+            if data.get("scope"):
+                reasons = {
+                    (c["start"], c["end"]): c["reason"]
+                    for c in rejected
+                    if c["verdict"] == "unsure" or focused
+                }
+                options.extend(
+                    {**c, "note": reasons[(c["start"], c["end"])]}
+                    for c in edits
+                    if (c["start"], c["end"]) in reasons
+                )
             veto = {(c["start"], c["end"]) for c in rejected}
             edits = [e for e in edits if (e["start"], e["end"]) not in veto]
             summary = "剪后校验保留了部分口播。" + rejected[0]["reason"]
     detail = {}
-    if semantic and not edits and set(semantic) & speech.SPEECH:
-        # Also allow audition of a model-localized but unconfirmed take away
-        # from an existing seam. Apply all normal range and lock checks first.
+    if semantic:
+        # Keep separate issues even if another candidate has already passed.
         unconfirmed = [
             {**item, "confirmed": True}
             for item in result["cuts"]
-            if item.get("confirmed") is False and item.get("kind") in speech.SPEECH
+            if item.get("confirmed") is False
         ]
-        options = resolve(plan, packet, {"cuts": unconfirmed}, wave)
-        if options:
-            detail["suggestion"] = options[0]
-        # An uncertain candidate can be auditioned, but never applied without consent.
+        options.extend(
+            resolve(
+                plan,
+                packet,
+                {"cuts": unconfirmed},
+                wave,
+                log.setdefault("auditionCandidates", []),
+            )
+        )
+        for retry in packet.get("retakes", []):
+            if any(
+                c["kind"] in speech.SPEECH
+                and retry["start"]
+                <= c["proposed"][0]
+                < c["proposed"][1]
+                <= retry["resume"]
+                for c in log["candidates"]
+                if c["decision"] in ("no_quiet_start", "no_quiet_end", "unsafe_bounds")
+            ):
+                options.append(
+                    {
+                        "start": retry["start"],
+                        "end": retry["end"],
+                        "kind": "重录",
+                        "text": retry["first"],
+                        "after": retry["again"],
+                        "note": "原建议边界不清晰，按完整气口试听。",
+                    }
+                )
         for bridge in packet.get("joins", []):
             c = bridge.get("candidate")
-            if not c:
-                continue
-            if any(
-                v["start"] == c["start"] and v["verdict"] in ("loss", "natural")
-                for v in checks
-            ):
-                continue
-            detail["suggestion"] = {
-                "start": c["start"],
-                "end": c["end"],
-                "kind": speech.FRAGMENT,
-                "text": speech.FRAGMENT,
-                "after": bridge["right"],
-                "note": "选区疑似残留半句，经试听确认。",
-            }
-            break
+            if c:
+                options.append(
+                    {
+                        "start": c["start"],
+                        "end": c["end"],
+                        "kind": speech.FRAGMENT,
+                        "text": speech.FRAGMENT,
+                        "after": bridge["right"],
+                        "note": "选区疑似残留半句，经试听确认。",
+                    }
+                )
+        if "吞咽口水" in semantic:
+            options.extend(pulse_options(plan, packet))
+    vetoes = [c for c in checks if c["verdict"] in ("natural", "loss") and not focused]
+    suggestions = []
+    for option in options:
+        if not any(overlaps(option, other) for other in edits + suggestions + vetoes):
+            suggestions.append(option)
     if "长停顿" in types:
+        log["stage"] = "pause"
         local, protected = pauses.trim(
-            plan, wave, load(asr.transcript_path(folder, plan)), bounds, edits
+            plan,
+            wave,
+            load(asr.transcript_path(folder, plan)),
+            bounds,
+            edits if "长停顿" in priority else edits + suggestions,
+            focused="长停顿" in priority,
         )
-        edits = sorted(edits + local, key=lambda e: e["start"])
-        detail.update(pauseThreshold=settings.values()["pause"], protected=protected)
+        if focused and "长停顿" not in priority:
+            suggestions.extend(local)
+        else:
+            edits.extend(local)
+            suggestions = [
+                e for e in suggestions if not any(overlaps(e, pause) for pause in local)
+            ]
+        timing = pauses.timing("长停顿" in priority)
+        log["pauseSettings"] = {k: timing[k] for k in ("pause", "clause", "sentence")}
+        detail.update(pauseThreshold=timing["pause"], protected=protected)
         save(directory / "pauses.json", {**detail, "bounds": bounds, "edits": local})
-        if local:
+        if local and not (focused and "长停顿" not in priority):
             summary = f"已压缩 {len(local)} 处长停顿。" + summary
-        elif not edits:
+        elif not edits and not suggestions and (not focused or "长停顿" in priority):
             summary += (
                 "停顿与锁定剪口重叠。"
                 if protected
                 else f"未找到可安全压缩的停顿（阈值 {detail['pauseThreshold']} 秒）。"
             )
-    if edits:
-        detail.pop("suggestion", None)
-    elif "suggestion" in detail:
-        save(directory / "suggestion.json", detail["suggestion"])
+    if data.get("scope"):
+        for c in edits + suggestions:
+            if c["kind"] in speech.SPEECH:
+                # Use retained-window transcription instead of the Agent's paraphrase.
+                spoken = [
+                    text
+                    for segment in packet["segments"]
+                    for a, b, text in segment["rows"]
+                    if a * plan["fps"] < c["end"] and b * plan["fps"] > c["start"]
+                ]
+                if spoken:
+                    c["text"] = "".join(spoken)[:240]
+    edits.sort(key=lambda c: c["start"])
+    if suggestions:
+        suggestions.sort(key=lambda c: c["start"])
+        detail["suggestions"] = suggestions
+        if not edits:
+            detail["suggestion"] = suggestions[0]
+            save(directory / "suggestion.json", suggestions[0])
+        save(directory / "suggestions.json", suggestions)
     save(directory / "validated.json", edits)
     return {"edits": edits, "summary": summary, **detail}
+
+
+def pulse_options(plan, packet):
+    """Group short transients only in verified speech-free gaps."""
+    fps = plan["fps"]
+    options = []
+    for s in packet["segments"]:
+        bursts = [
+            q
+            for q in s["pulses"]
+            if not q.get("isolated")
+            and q["durationMs"] <= 40
+            and q["peakDb"] >= max(-45, q["floorDb"] + 25)
+        ]
+        for one, two in itertools.pairwise(bursts):
+            a, b = one["start"], two["end"]
+            if two["start"] > one["end"] + 1 or b - a > 0.25 * fps:
+                continue
+            if not any(
+                l + 0.12 <= a / fps and b / fps <= r - 0.05 and r - l >= 0.4
+                for l, r in s["quiet"]
+            ):
+                continue
+            if any(l * fps < b and a < r * fps for l, r, _ in s["rows"]) or any(
+                a <= t * fps < b for t in s["actions"]
+            ):
+                continue
+            if any(
+                locked(c) and c["start"] < b and c["end"] > a for c in plan["cuts"]
+            ) or any(a < p["at"] < b for p in plan.get("parts", [])):
+                continue
+            options.append(
+                {
+                    "start": a,
+                    "end": b,
+                    "kind": "短杂音",
+                    "note": "句间有连续短响，声源未确认。",
+                    "text": "短杂音",
+                    "after": "",
+                }
+            )
+    return options
+
+
+def pulse_preview(plan, packet):
+    options = pulse_options(plan, packet)
+    return options[0] if len(options) == 1 else None

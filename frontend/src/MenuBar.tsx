@@ -130,7 +130,11 @@ export function MenuBar({ actions }: { actions: Record<string, Command> }) {
       ) : (
         <Menu.Item key={id} {...props}>
           {text}
-          <kbd>{keys[id]}</kbd>
+          <kbd>
+            {id === "range" && command?.disabled
+              ? t("selectOnTrack")
+              : keys[id]}
+          </kbd>
         </Menu.Item>
       );
     });

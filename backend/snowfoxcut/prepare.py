@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import asr, glossary, quick_preview, settings
+from . import asr, glossary, pauses, quick_preview, settings
 from .detect import detect
 from .library import LOCAL, save
 from .media import envelope, pause_words, pcm, timeline_audio, transcribe
@@ -48,7 +48,8 @@ def prepare(path, full=False):
         if model != "whisper" or vocabulary:
             save(work / "asr.json", [])
         cuts = detect(signal, rows, clicks, fps, frames, recheck=pause_words)
-        waveform = envelope(signal).round().astype(int).tolist()
+        levels = envelope(signal)
+        waveform = levels.round().astype(int).tolist()
         save(work / "wave.json", waveform)
         plan = {
             "name": path.stem,
@@ -66,6 +67,7 @@ def prepare(path, full=False):
             "cuts": cuts,
             "revision": 0,
         }
+        plan["cuts"] = pauses.after_inserts(plan, levels, cuts)
         plan = preserve_inserts(plan, [])
         list(kept(plan))
         save(work / "machine.json", plan)

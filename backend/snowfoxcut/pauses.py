@@ -6,15 +6,28 @@ import numpy as np
 
 from . import pacing, settings
 from .media import spans
-from .protection import locked, overlaps
+from .protection import inserts, locked, overlaps
 
 
-def trim(plan, wave, rows, bounds, avoid=()):
-    """Measure complete gaps, then intersect padded edits with retained source frames."""
-    fps = plan["fps"]
+def timing(focused=False):
     profile = settings.values()
+    if focused:
+        profile = {
+            **profile,
+            "pause": min(profile["pause"], 0.55),
+            "sentence": min(profile["sentence"], 0.35),
+            "clause": min(profile["clause"], 0.15),
+        }
+    return profile
+
+
+def trim(plan, wave, rows, bounds, avoid=(), *, focused=False):
+    """Measure complete gaps, then intersect padded edits with retained source frames."""
+    profile = timing(focused)
+    fps = plan["fps"]
     blocked = [c for c in plan["cuts"] if locked(c) or c["enabled"]] + list(avoid)
     seams = [p["at"] for p in plan.get("parts", [])]
+    edges = {b for _, b in inserts(plan)}
     edits = []
     protected = False
     # Follow quieter microphones down, never raise the ceiling above -39 dB.
@@ -28,8 +41,13 @@ def trim(plan, wave, rows, bounds, avoid=()):
         if not any(start < b * fps and end > a * fps for start, end in bounds):
             continue
         # A join is not a continuous silence. Never shorten the same pause twice.
-        if any(a * fps < t < b * fps for t in seams):
-            continue
+        crossing = [t for t in seams if a * fps < t < b * fps]
+        if crossing:
+            if len(crossing) != 1 or crossing[0] not in edges:
+                continue
+            a = crossing[0] / fps
+            if b - a < profile["pause"]:
+                continue
         if any(
             c["enabled"] and c["start"] < b * fps and c["end"] > a * fps
             for c in plan["cuts"]
@@ -52,8 +70,13 @@ def trim(plan, wave, rows, bounds, avoid=()):
         head, tail = pacing.padding(wave, a, b, target)
         margin = min(0.15, target / 2)
         for start, end in bounds:
-            left = max(start, math.ceil((a + max(head, margin)) * fps))
+            left = max(
+                start,
+                crossing[0] if crossing else math.ceil((a + max(head, margin)) * fps),
+            )
             right = min(end, math.floor((b - max(tail, margin)) * fps))
+            if crossing:
+                right = _resume(wave, fps, profile, crossing[0], right)
             if right - left < math.ceil(0.15 * fps):
                 continue
             edit = {
@@ -105,3 +128,43 @@ def after_review(plan, wave, rows):
                 )
             )
     return {**plan, "cuts": cuts}
+
+
+def _resume(wave, fps, profile, edge, end):
+    """Leave a full sentence breath on the recording side of an insert."""
+    start = math.floor(edge * 100 / fps)
+    stop = math.ceil(end * 100 / fps)
+    sound = wave[start : stop + math.ceil(profile["sentence"] * 100)]
+    loud = np.flatnonzero(sound >= -46)
+    length = int(loud[0]) if len(loud) else len(sound)
+    if length < profile["pause"] * 100:
+        return edge
+    return min(end, (start + length - round(profile["sentence"] * 100)) * fps // 100)
+
+
+def after_inserts(plan, wave, cuts):
+    """Recover the quiet recording side before the MP4 protection filter."""
+    ends = {b for _, b in inserts(plan)}
+    if not ends:
+        return cuts
+    fps = plan["fps"]
+    profile = settings.values()
+    result = []
+    for c in cuts:
+        end = c["end"]
+        edge = max((v for v in ends if c["start"] < v < end), default=None)
+        if edge is not None and c["kind"] == "停顿" and not locked(c):
+            boundary = _resume(wave, fps, profile, edge, end)
+            if boundary - edge >= 0.15 * fps and not any(
+                edge < part["at"] < boundary for part in plan["parts"]
+            ):
+                c = {
+                    **c,
+                    "start": edge,
+                    "end": boundary,
+                    "clicks": sum(
+                        edge <= t * fps < boundary for t in plan.get("clicks", [])
+                    ),
+                }
+        result.append(c)
+    return result

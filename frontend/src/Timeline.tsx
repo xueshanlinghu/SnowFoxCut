@@ -25,7 +25,9 @@ import {
 } from "./viewport";
 import { clamp, pad, time, type Sequence } from "./model";
 import type { Range } from "./editing";
+import type { ReviewTrack } from "./selectionReview";
 type Props = {
+  review?: ReviewTrack;
   linked: boolean;
   mapping?: RecordingMap;
   recordings?: number;
@@ -275,6 +277,8 @@ export function Timeline(p: Props) {
   const tracks = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState(1);
   const [height, setHeight] = useState(0);
+  const review = p.review;
+  const activeRange = review?.items[review.index] ?? p.range;
   const [zoom, setZoom] = useState(0);
   const [left, setLeft] = useState(0);
   const [strips, setStrips] = useState<HTMLImageElement[]>([]);
@@ -383,12 +387,44 @@ export function Timeline(p: Props) {
   useEffect(() => {
     if (p.fitKey) change(0);
   }, [p.fitKey]);
+  const viewChanging = useRef(false);
+  const previousView = useRef<{ zoom: number; left: number } | null>(null);
+  function fitReview() {
+    if (!review) return;
+    const { start, end } = review.bounds;
+    const span = end - start + fps * 4;
+    const next = clamp(Math.log2(seq.total / span), 0, limit);
+    const pixels = viewport * 2 ** next;
+    setZoom(next);
+    setLeft(
+      clamp(
+        (((start + end) / 2) * pixels) / seq.total - viewport / 2,
+        0,
+        pixels - viewport,
+      ),
+    );
+  }
+  useLayoutEffect(() => {
+    viewChanging.current = true;
+    if (review && !previousView.current) {
+      previousView.current = { zoom: level, left: scroll };
+      fitReview();
+    } else if (!review && previousView.current) {
+      setZoom(previousView.current.zoom);
+      setLeft(previousView.current.left);
+      previousView.current = null;
+    }
+  }, [!!review]);
   function panTo(value: number) {
     follow.current = false;
     setHover(null);
     setLeft(clamp(value, 0, bar.max));
   }
   useLayoutEffect(() => {
+    if (viewChanging.current) {
+      viewChanging.current = false;
+      return;
+    }
     if (grab.current || drag.current) return;
     if (!playing || p.active !== lastActive.current) follow.current = true;
     lastActive.current = p.active;
@@ -400,7 +436,7 @@ export function Timeline(p: Props) {
       setLeft(clamp(x - viewport * (playing ? 0.25 : 0.5), 0, bar.max));
     }
     // A manual pan must not seek the video or snap back to a paused playhead.
-  }, [frame, playing, p.active, seq]);
+  }, [frame, playing, p.active, seq, !!review]);
   useLayoutEffect(() => {
     if (p.opening && !canDraw) {
       p.onPaint(false);
@@ -534,6 +570,11 @@ export function Timeline(p: Props) {
       anchor,
     );
     setSnap(snapped ? f : null);
+    if (review) {
+      const side = drag.current?.handle;
+      if (side === "start" || side === "end") return review.resize(side, f);
+      return f;
+    }
     p.setRange(
       f === anchor
         ? null
@@ -549,25 +590,40 @@ export function Timeline(p: Props) {
     ruler.current!.focus({ preventScroll: true });
     const handle = (e.target as Element).closest<HTMLElement>("[data-handle]")
       ?.dataset.handle;
+    const region = (e.target as Element).closest<HTMLElement>("[data-proposal]")
+      ?.dataset.proposal;
+    if (
+      review &&
+      region !== undefined &&
+      !handle &&
+      Number(region) !== review.index
+    ) {
+      review.focus(Number(region));
+      return;
+    }
     const head = !handle && (e.target as Element).closest(".needle") !== null;
     const anchor = handle
-      ? ((handle === "start" ? p.range?.end : p.range?.start) ?? frame)
-      : e.shiftKey
-        ? frame
-        : !head && e.clientY - rect.top >= 42
-          ? selectionEdge(
-              px,
-              scroll,
-              viewport,
-              width,
-              seq.total,
-              seq.joints,
-              e.altKey,
-            ).frame
-          : undefined;
-    if (!handle) p.setRange(null);
-    const joint = !head && e.clientY - rect.top > 33 ? jointAt(px) : undefined;
-    const edge = (handle === "start" ? p.range?.start : p.range?.end) ?? frame;
+      ? ((handle === "start" ? activeRange?.end : activeRange?.start) ?? frame)
+      : review
+        ? undefined
+        : e.shiftKey
+          ? frame
+          : !head && e.clientY - rect.top >= 42
+            ? selectionEdge(
+                px,
+                scroll,
+                viewport,
+                width,
+                seq.total,
+                seq.joints,
+                e.altKey,
+              ).frame
+            : undefined;
+    if (!handle && !review) p.setRange(null);
+    const joint =
+      !review && !head && e.clientY - rect.top > 33 ? jointAt(px) : undefined;
+    const edge =
+      (handle === "start" ? activeRange?.start : activeRange?.end) ?? frame;
     const offset = handle
       ? px - ((edge * width) / seq.total - scroll)
       : head
@@ -633,7 +689,9 @@ export function Timeline(p: Props) {
         d.anchor !== undefined && moved
           ? updateRange(d.anchor, px - d.offset, d.left, e.altKey)
           : frameAt(px - d.offset, d.left, viewport, width, seq.total);
-      if (d.joint !== undefined && !moved) p.select(d.joint);
+      if (d.handle && review && moved)
+        p.seek(clamp(f, review.bounds.start, review.bounds.end));
+      else if (d.joint !== undefined && !moved) p.select(d.joint);
       else if (!d.handle) p.seek(f);
     } else if (!d.handle) p.seek(d.last);
     setSnap(null);
@@ -690,73 +748,102 @@ export function Timeline(p: Props) {
         </div>
       )}
       <div className="tools" inert={p.opening}>
-        <h2>{tr("时间线")}</h2>
-        <span className="count counts">
-          <b>
-            {seq.joints.length} {tr("个切点")}
-          </b>{" "}
-          · {seq.clips.length} {tr("个片段")}
-          {seq.seams.length > 0
-            ? tr(" · 含 ") +
-              seq.seams.length +
-              (p.linked ? tr(" 处原有切点") : tr(" 处素材接缝"))
-            : ""}
-        </span>
-        <i />
-        <button
-          aria-label={tr("撤销")}
-          title={tr("撤销") + " " + keys.undo}
-          disabled={!p.undo}
-          onClick={p.undo}
-        >
-          <Undo2 />
-        </button>
-        <button
-          aria-label={tr("重做")}
-          title={tr("重做") + " " + keys.redo}
-          disabled={!p.redo}
-          onClick={p.redo}
-        >
-          <Redo2 />
-        </button>
-        <div className="grow" />
-        {p.range ? (
-          <div className="selectionTools">
-            <span>
-              <span>
-                {time(p.range.start, fps)} – {time(p.range.end, fps)} ·{" "}
-              </span>
-              {p.range.end - p.range.start} {tr("帧")}
+        {review ? (
+          <>
+            <h2>{tr("时间线")}</h2>
+            <span className="count">
+              {review.index + 1} / {review.items.length}
             </span>
-            <button
-              className="manual"
-              title={tr("剪去选区") + " " + keys.cut}
-              disabled={p.locked}
-              onClick={p.manual}
-            >
-              {tr("剪去选区")}
-            </button>
-            <button className="ai" disabled={p.locked} onClick={p.localReview}>
-              {tr("选区 AI 复核")}
-            </button>
-            <button
-              aria-label={tr("取消选区")}
-              title={tr("取消选区 Escape")}
-              onClick={() => p.setRange(null)}
-            >
-              ×
-            </button>
-          </div>
+            <div className="grow" />
+            <div className="draftActions">
+              <button onClick={review.cancel}>
+                {tr(review.autoCount ? "skipRest" : "cancelRange")}
+              </button>
+              <button
+                className="primary"
+                disabled={!review.count || p.locked}
+                onClick={review.apply}
+              >
+                {tr("applyRange", { n: review.count })}
+              </button>
+            </div>
+            <i />
+          </>
         ) : (
-          <div className="key">
-            {legend
-              .filter(([, count]) => count > 0)
-              .map(([label, count, cls]) => (
-                <span key={cls} className={cls}>
-                  {tr(label)} {count}
+          <>
+            <h2>{tr("时间线")}</h2>
+            <span className="count counts">
+              <b>
+                {seq.joints.length} {tr("个切点")}
+              </b>{" "}
+              · {seq.clips.length} {tr("个片段")}
+              {seq.seams.length > 0
+                ? tr(" · 含 ") +
+                  seq.seams.length +
+                  (p.linked ? tr(" 处原有切点") : tr(" 处素材接缝"))
+                : ""}
+            </span>
+            <i />
+            <button
+              aria-label={tr("撤销")}
+              title={tr("撤销") + " " + keys.undo}
+              disabled={!p.undo}
+              onClick={p.undo}
+            >
+              <Undo2 />
+            </button>
+            <button
+              aria-label={tr("重做")}
+              title={tr("重做") + " " + keys.redo}
+              disabled={!p.redo}
+              onClick={p.redo}
+            >
+              <Redo2 />
+            </button>
+            <div className="grow" />
+            {p.range ? (
+              <div className="selectionTools">
+                <span>
+                  <span>
+                    {time(p.range.start, fps)} – {time(p.range.end, fps)} ·{" "}
+                  </span>
+                  {p.range.end - p.range.start} {tr("帧")}
                 </span>
-              ))}
-          </div>
+                <button
+                  className="manual"
+                  title={tr("剪去选区") + " " + keys.cut}
+                  disabled={p.locked}
+                  onClick={p.manual}
+                >
+                  {tr("剪去选区")}
+                </button>
+                <button
+                  className="ai"
+                  disabled={p.locked}
+                  onClick={p.localReview}
+                >
+                  {tr("选区 AI 复核")}
+                </button>
+                <button
+                  aria-label={tr("取消选区")}
+                  title={tr("取消选区 Escape")}
+                  onClick={() => p.setRange(null)}
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <div className="key">
+                {legend
+                  .filter(([, count]) => count > 0)
+                  .map(([label, count, cls]) => (
+                    <span key={cls} className={cls}>
+                      {tr(label)} {count}
+                    </span>
+                  ))}
+              </div>
+            )}
+          </>
         )}
         <button
           title={tr("缩小")}
@@ -786,11 +873,11 @@ export function Timeline(p: Props) {
         <i />
         <button
           className="fit"
-          onClick={() => change(0)}
-          title={tr("显示整条时间线")}
+          onClick={() => (review ? fitReview() : change(0))}
+          title={tr(review ? "showSelection" : "显示整条时间线")}
         >
           <Maximize2 />
-          {tr("适应窗口")}
+          {tr(review ? "showSelection" : "适应窗口")}
         </button>
       </div>
       <div className="lanes" inert={p.opening}>
@@ -809,33 +896,69 @@ export function Timeline(p: Props) {
         </div>
         <div className="tracks" ref={tracks}>
           <div className="markerLane" aria-label={tr("全部复核项")}>
-            {layoutMarkers(p.linked, seq, width, scroll, viewport).map((m) => (
-              <button
-                key={m.index}
-                style={{ left: m.x, top: m.row * 20 }}
-                data-state={m.state}
-                data-listen={m.listen || undefined}
-                data-manual={m.manual || undefined}
-                data-protected={m.locked || undefined}
-                data-priority={m.longSpeech || undefined}
-                aria-pressed={m.index === p.active}
-                title={m.label}
-                aria-label={m.label}
-                className={m.index < 0 ? "seam" : ""}
-                onClick={() =>
-                  m.index < 0 ? p.seek(m.point) : p.select(m.index)
-                }
-              >
-                {m.locked && (
-                  <LockKeyhole className="marker-lock" aria-hidden="true" />
+            {review
+              ? layoutMarkers(
+                  false,
+                  {
+                    ...seq,
+                    seams: [],
+                    markers: review.items.map((c, index) => ({
+                      index,
+                      point: (c.start + c.end) / 2,
+                      kind: tr("rangeReview"),
+                      listen: false,
+                      longSpeech: false,
+                      manual: false,
+                      locked: false,
+                      state: review.checked[index] ? "已剪" : "待复核",
+                    })),
+                  },
+                  width,
+                  scroll,
+                  viewport,
+                ).map((m) => (
+                  <button
+                    key={m.index}
+                    style={{ left: m.x, top: m.row * 20 + 2 }}
+                    data-state={m.state}
+                    aria-pressed={review.index === m.index}
+                    onClick={() => review.focus(m.index)}
+                  >
+                    {pad(m.index + 1)}
+                  </button>
+                ))
+              : layoutMarkers(p.linked, seq, width, scroll, viewport).map(
+                  (m) => (
+                    <button
+                      key={m.index}
+                      style={{ left: m.x, top: m.row * 20 }}
+                      data-state={m.state}
+                      data-listen={m.listen || undefined}
+                      data-manual={m.manual || undefined}
+                      data-protected={m.locked || undefined}
+                      data-priority={m.longSpeech || undefined}
+                      aria-pressed={m.index === p.active}
+                      title={m.label}
+                      aria-label={m.label}
+                      className={m.index < 0 ? "seam" : ""}
+                      onClick={() =>
+                        m.index < 0 ? p.seek(m.point) : p.select(m.index)
+                      }
+                    >
+                      {m.locked && (
+                        <LockKeyhole
+                          className="marker-lock"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {m.index < 0
+                        ? p.linked
+                          ? tr("原")
+                          : tr("接")
+                        : pad(m.index + 1)}
+                    </button>
+                  ),
                 )}
-                {m.index < 0
-                  ? p.linked
-                    ? tr("原")
-                    : tr("接")
-                  : pad(m.index + 1)}
-              </button>
-            ))}
           </div>
           <div
             id="timeline-view"
@@ -860,7 +983,27 @@ export function Timeline(p: Props) {
               aria-valuenow={frame}
               aria-valuetext={time(frame, fps)}
             />
-            {p.range && (
+            {review && (
+              <div className="draftRegions">
+                {review.items.map((c, i) => (
+                  <div
+                    key={i}
+                    className="draftRegion"
+                    data-proposal={i}
+                    data-active={i === review.index}
+                    data-checked={review.checked[i]}
+                    style={{
+                      left: (c.start * width) / seq.total - scroll,
+                      width: Math.max(
+                        2,
+                        ((c.end - c.start) * width) / seq.total,
+                      ),
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            {!review && p.range && (
               <div
                 className="rangeShade"
                 style={{
@@ -870,7 +1013,7 @@ export function Timeline(p: Props) {
               />
             )}
             {(["start", "end"] as const).map((side) => {
-              const point = p.range?.[side] ?? frame;
+              const point = activeRange?.[side] ?? frame;
               const px = (point * width) / seq.total - scroll;
               if (px < -0.5 || px > viewport + 0.5) return null;
               const shift = side === "start" ? -1 : 1;
@@ -892,7 +1035,7 @@ export function Timeline(p: Props) {
                   key={side}
                   className="wing"
                   data-handle={side}
-                  data-active={!!p.range}
+                  data-active={!!activeRange}
                   data-docked={docked}
                   data-snap={snap === point}
                   data-at={point}

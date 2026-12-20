@@ -4,10 +4,11 @@ import itertools
 
 import numpy as np
 
-from . import join
+from . import join, restarts
 from .media import HZ, envelope, pcm, spans, timeline_audio
 from .protection import locked
 from .render import kept
+from .settings import values
 
 FRAGMENT = "残留半句"
 SPEECH = {FRAGMENT, "重录", "重复表达"}
@@ -112,3 +113,76 @@ def candidate_for(packet, start, end):
         if candidate and (start, end) == (candidate["start"], candidate["end"]):
             return bridge
     return None
+
+
+def retakes(plan, packet, wave):
+    """Find a breath for the complete first take, including an already shortened gap."""
+    fps = plan["fps"]
+    profile = values()
+    segments = packet["segments"]
+    rows = [
+        {"start": a, "end": b, "text": t, "window": i}
+        for i, s in enumerate(segments)
+        for a, b, t in s["rows"]
+    ]
+    gaps = [(int(a) / 100, int(b) / 100) for a, b in spans(wave < -39) if b - a >= 18]
+    found = []
+    for left, right in gaps:
+        if right - left < profile["restart"]:
+            continue
+        for segment in segments:
+            lo, hi = segment["bounds"]
+            if not lo < left * fps < hi:
+                continue
+            bridge = next(
+                (
+                    j
+                    for j in packet.get("joins", [])
+                    if j.get("originalQuietMs")
+                    and j["seam"][0] == hi
+                    and j["seam"][1] <= right * fps
+                ),
+                None,
+            )
+            if not bridge and right * fps > hi:
+                continue
+            match = restarts.phrase(rows, gaps, left, right, fps)
+            if not match:
+                continue
+            start, first, again, previous = match
+            end = hi if bridge else int(right * fps) - profile["retake_extra_frames"]
+            resume = bridge["seam"][1] if bridge else end
+            if (
+                not lo <= start < left * fps < end <= hi
+                or any(
+                    locked(c) and c["start"] < end and c["end"] > start
+                    for c in plan["cuts"]
+                )
+                or any(
+                    start < part["at"] <= right * fps for part in plan.get("parts", [])
+                )
+            ):
+                continue
+            found.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "priorEnding": previous,
+                    "first": first,
+                    "again": again,
+                    "restartGap": round(right - left, 2),
+                    "resume": resume,
+                }
+            )
+    return found
+
+
+def retake_for(packet, start, end):
+    return next(
+        (
+            c
+            for c in packet.get("retakes", [])
+            if (start, end) == (c["start"], c["end"])
+        ),
+        None,
+    )

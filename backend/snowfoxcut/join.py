@@ -234,6 +234,30 @@ def evidence(
             continuation["retainedRight"] = redact(
                 transcribe_clip(edited[round(seam * HZ) :])
             )
+        if c.get("selectionRetake"):
+            retry = c["selectionRetake"]
+            continuation["restartGap"] = retry["restartGap"]
+            # Use the retained rows already sent for this selection. The answer
+            # to a repeated question can start beyond the five-second join clip.
+            at = retry["resume"] / fps
+            continuation["retainedSelection"] = [
+                redact(r["text"])
+                for r in rows
+                if at - 0.12 <= r["start"] < at + 12
+                and not any(
+                    other["enabled"]
+                    and other["start"] < r["end"] * fps
+                    and other["end"] > r["start"] * fps + 0.5
+                    for other in plan["cuts"]
+                    if other is not c
+                )
+            ]
+            continuation["retainedLeft"] = redact(
+                transcribe_clip(edited[: round(seam * HZ)])
+            )
+            continuation["retainedRight"] = redact(
+                transcribe_clip(edited[round(seam * HZ) :])
+            )
         if c.get("selectionSeam"):
             continuation["selectionSeam"] = c["selectionSeam"]
         if c.get("recordingCue"):
@@ -374,6 +398,11 @@ def verify(
         verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
         if not normalize(item["original"]) or not normalize(item["edited"]):
             verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif c.get("selectionRetake") and not all(
+            normalize(item.get(k, ""))
+            for k in ("removed", "retainedLeft", "retainedRight")
+        ):
+            verdict, reason = "unsure", "重录两侧的转写不足，保留原录。"
         elif item.get("attempts") and (
             not normalize(item["retainedLeft"]) or not normalize(item["retainedRight"])
         ):

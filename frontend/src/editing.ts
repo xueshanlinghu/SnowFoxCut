@@ -47,7 +47,7 @@ export function insertEdits(
       (c) =>
         (c.start < item.end && c.end > item.start) ||
         (mode === "agent" &&
-          item.kind === "残留半句" &&
+          (item.kind === "残留半句" || item.kind === "重录") &&
           c.start === item.end &&
           c.kind === "停顿" &&
           c.enabled &&

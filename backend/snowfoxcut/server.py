@@ -32,7 +32,7 @@ from .protection import ensure_preserved, load_plan
 from .quick_preview import media_folder, recordings
 from .quick_preview import pointers as pointer_tables
 from .render import kept
-from .selection import TYPES, analyze
+from .selection import TYPES, analyze, scope
 from .tasks import Worker
 
 STATIC = PACKAGE_DIR / "static"
@@ -107,6 +107,12 @@ def validated_cuts(items, frames, depth=0):
                 c[key] = item[key]
         if not c.get("kind"):
             raise ValueError("剪口类型缺失")
+        if "selectionRun" in item:
+            if not isinstance(item["selectionRun"], str) or not re.fullmatch(
+                r"\d{8}-\d{6}-\d{6}", item["selectionRun"]
+            ):
+                raise ValueError("选区复核编号无效")
+            c["selectionRun"] = item["selectionRun"]
         if "locked" in item:
             if type(item["locked"]) is not bool:
                 raise ValueError("锁定状态无效")
@@ -537,14 +543,12 @@ class Handler(BaseHTTPRequestHandler):
                 cam.guard(folder, plan)
             background.wait(folder, plan, "audio")
             with settings.using(settings.read()):
-                if plan.get("direct") and data.get("types") != ["长停顿"]:
+                if plan.get("direct") and scope(data).get("types") != ["长停顿"]:
                     plan = {
                         **plan,
                         "clicks": workspace.click_times(plan["parts"], plan["fps"]),
                     }
                 result = analyze(folder, plan, data)
-            if load(folder / "edit.json")["revision"] != plan["revision"]:
-                raise ValueError("复核期间工程有更改，未自动剪切。")
             return self.reply(result)
         if post and action in (
             "save",

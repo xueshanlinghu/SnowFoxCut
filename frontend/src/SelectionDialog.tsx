@@ -1,39 +1,27 @@
 import { txt as tr, errorText } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { History, LoaderCircle, Sparkles, X } from "lucide-react";
-import { compose, time, type Cut, type Sequence } from "./model";
-import { insertEdits, type Range } from "./editing";
-import { playbackSpans, spliceAudio } from "./playback";
+import { time, type Cut } from "./model";
+import { type Range } from "./editing";
+import type { ReviewRequest } from "./selectionReview";
 type Props = {
   range: Range | null;
   items: Cut[];
-  types: string[];
   fps: number;
   close: () => void;
   undo: (id: string) => void;
   focus: (id: string) => void;
-  submit: (types: string[]) => Promise<Cut | undefined>;
-  apply: (cut: Cut) => void;
-  sequence: Sequence;
-  audioUrl: string;
-  cuts: Cut[];
-  frames: number;
+  submit: (options: ReviewRequest) => Promise<void>;
   processing: boolean;
 };
 export function SelectionDialog({
   range,
   items,
-  types,
   fps,
   close,
   undo,
   focus,
   submit,
-  apply,
-  sequence,
-  audioUrl,
-  cuts,
-  frames,
   processing,
 }: Props) {
   const panel = useRef<HTMLElement>(null);
@@ -43,7 +31,11 @@ export function SelectionDialog({
     return () => previous?.focus({ preventScroll: true });
   }, []);
   const [picked, setPicked] = useState<string[]>([]);
-  const localOnly = picked.length === 1 && picked[0] === "长停顿";
+  const [focused, setFocused] = useState(false);
+  const [direct, setDirect] = useState(
+    () => localStorage.getItem("snowfoxcut.selectionAction") === "cut",
+  );
+  const localOnly = focused && picked.length === 1 && picked[0] === "pause";
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (!processing) return;
@@ -52,60 +44,6 @@ export function SelectionDialog({
     return () => window.clearInterval(timer);
   }, [processing]);
   const [message, setMessage] = useState("");
-  const [suggestion, suggest] = useState<Cut>();
-  const [playing, play] = useState("");
-  const player = useRef<HTMLAudioElement | null>(null);
-  const token = useRef(0);
-  function stop() {
-    token.current++;
-    if (player.current) {
-      player.current.pause();
-      URL.revokeObjectURL(player.current.src);
-      player.current = null;
-    }
-  }
-  useEffect(() => stop, []);
-  async function audition(kind: string, c: Cut) {
-    stop();
-    if (playing === kind) {
-      play("");
-      return;
-    }
-    play(kind);
-    const id = token.current;
-    try {
-      const trial =
-        kind === "playAfter"
-          ? compose(insertEdits(cuts, [{ ...c, enabled: true }]), frames)
-          : sequence;
-      const response = await fetch(audioUrl);
-      if (!response.ok) throw Error(tr("读取录音失败"));
-      const data = await response.arrayBuffer();
-      if (id !== token.current) return;
-      const spans = playbackSpans(
-        trial,
-        Math.max(0, trial.output(c.start) - fps * 3),
-        Math.min(trial.total, trial.output(c.end) + fps * 3),
-      );
-      const audio = new Audio(
-        URL.createObjectURL(spliceAudio(data, fps, spans)),
-      );
-      player.current = audio;
-      audio.onended = () => {
-        if (token.current === id) {
-          stop();
-          play("");
-        }
-      };
-      await audio.play();
-    } catch (e) {
-      if (id === token.current) {
-        stop();
-        play("");
-        setMessage(errorText(e));
-      }
-    }
-  }
   const title = range ? "选区 AI 复核" : "新增剪口记录";
   const dismiss = () => {
     if (!processing) close();
@@ -161,27 +99,7 @@ export function SelectionDialog({
           </button>
         </div>
         <div className="reviewBody" tabIndex={0}>
-          {suggestion ? (
-            <>
-              <strong>
-                {tr("reviewMaybe", { kind: tr(suggestion.kind) })} ·{" "}
-                {time(sequence.output(suggestion.start), fps)} –{" "}
-                {time(sequence.output(suggestion.end), fps)}
-              </strong>
-              <div className="suggest-audio">
-                {["playBefore", "playAfter"].map((kind) => (
-                  <button
-                    key={kind}
-                    aria-pressed={playing === kind}
-                    onClick={() => void audition(kind, suggestion)}
-                  >
-                    {tr(playing === kind ? "stop" : kind)}
-                  </button>
-                ))}
-              </div>
-              {message && <p role="alert">{message}</p>}
-            </>
-          ) : range ? (
+          {range ? (
             <>
               <div className="selectionTime">
                 <span>
@@ -192,34 +110,44 @@ export function SelectionDialog({
                 </span>
               </div>
               <div
-                className="choices"
+                className="scopeSwitch"
                 role="group"
                 aria-label={tr("chooseIssue")}
               >
-                {types.map((t) => (
-                  <label key={t}>
-                    <input
-                      type="checkbox"
-                      checked={picked.includes(t)}
-                      disabled={processing}
-                      onChange={() =>
-                        setPicked((prev) =>
-                          prev.includes(t)
-                            ? prev.filter((v) => v !== t)
-                            : [...prev, t],
-                        )
-                      }
-                    />
-                    {tr(t)}
-                  </label>
+                {[false, true].map((f) => (
+                  <button
+                    key={String(f)}
+                    disabled={processing}
+                    aria-pressed={focused === f}
+                    onClick={() => setFocused(f)}
+                  >
+                    {tr(f ? "focusReview" : "allReview")}
+                  </button>
                 ))}
               </div>
-              {picked.includes("旁人说话") && <p>{tr("interruptionRule")}</p>}
-              <div className="selection-impact" aria-live="polite">
-                <p>{tr(localOnly ? "pauseLocal" : "rangeRisk")}</p>
-                {picked.some((k) =>
-                  ["重录", "重复表达", "旁人说话", "残留半句"].includes(k),
-                ) && <p>{tr("extraCheck")}</p>}
+              {focused && (
+                <div className="issueGroups">
+                  {["speech", "pause", "noise"].map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        disabled={processing}
+                        checked={picked.includes(k)}
+                        onChange={() =>
+                          setPicked((a) =>
+                            a.includes(k)
+                              ? a.filter((t) => t !== k)
+                              : [...a, k],
+                          )
+                        }
+                      />
+                      {tr("group_" + k)}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div className="selection-impact">
+                {tr(localOnly ? "pauseLocal" : "rangeRisk")}
               </div>
               {processing && (
                 <p role="status">
@@ -259,45 +187,43 @@ export function SelectionDialog({
             </>
           )}
         </div>
-        {suggestion ? (
-          <div className="reviewFoot">
+        {range && (
+          <div className="reviewFoot rangeFoot">
+            <label>
+              <input
+                type="checkbox"
+                checked={direct}
+                disabled={processing}
+                onChange={(e) => setDirect(e.target.checked)}
+              />
+              {tr("directEdit")}
+            </label>
+            <div className="grow" />
+            <button onClick={dismiss} disabled={processing}>
+              {tr("取消")}
+            </button>
             <button
-              onClick={() => {
-                stop();
-                play("");
-                suggest(undefined);
+              className="primary"
+              disabled={processing || (focused && !picked.length)}
+              onClick={async () => {
                 setMessage("");
+                const action = direct ? "cut" : "preview";
+                localStorage.setItem("snowfoxcut.selectionAction", action);
+                try {
+                  await submit({
+                    scope: focused ? "focus" : "all",
+                    groups: focused ? picked : [],
+                    action,
+                  });
+                } catch (e) {
+                  setMessage(errorText(e));
+                }
               }}
             >
-              {tr("changeTypes")}
-            </button>
-            <button className="primary" onClick={() => apply(suggestion)}>
-              {tr("applySuggestion")}
+              {processing ? <LoaderCircle className="spin" /> : <Sparkles />}
+              {tr(direct ? "runAndCut" : "runPreview")}
             </button>
           </div>
-        ) : (
-          range && (
-            <div className="reviewFoot">
-              <button onClick={dismiss} disabled={processing}>
-                {tr("取消")}
-              </button>
-              <button
-                className="primary"
-                disabled={processing || !picked.length}
-                onClick={async () => {
-                  setMessage("");
-                  try {
-                    suggest(await submit(picked));
-                  } catch (e) {
-                    setMessage((e as Error).message);
-                  }
-                }}
-              >
-                {processing ? <LoaderCircle className="spin" /> : <Sparkles />}
-                {tr(localOnly ? "trimPauses" : "selectedCut")}
-              </button>
-            </div>
-          )
         )}
       </section>
     </div>

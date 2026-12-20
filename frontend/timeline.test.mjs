@@ -534,6 +534,13 @@ test("Selection review extends an adjacent pause and restores it on undo", () =>
     editId: "extra",
     locked: true,
   };
+  const retake = insertEdits(
+    [pause],
+    [{ ...correction, kind: "重录", selectionRun: "20260101-120000-000000" }],
+  );
+  assert.equal(retake.length, 1);
+  assert.equal(retake[0].selectionRun, "20260101-120000-000000");
+  assert.deepEqual(removeEdit(retake, "extra"), [pause]);
   const result = insertEdits([pause], [correction]);
   assert.equal(result.length, 1);
   assert.equal(result[0].end, 75);
