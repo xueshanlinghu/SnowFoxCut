@@ -2,6 +2,7 @@ import * as Menu from "@radix-ui/react-menubar";
 import * as Pop from "@radix-ui/react-popover";
 import { useState } from "react";
 import {
+  BookOpen,
   FolderOpen,
   Clock3,
   Save,
@@ -94,6 +95,7 @@ const menus: Record<string, ([string, LucideIcon] | null)[]> = {
     null,
     ["preferences", SlidersHorizontal],
     ["agent", Sparkles],
+    ["glossary", BookOpen],
   ],
   help: [
     ["keys", Keyboard],

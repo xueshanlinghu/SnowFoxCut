@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from threading import RLock
 
+from . import environment, glossary
 from .library import LOCAL, save
 
 FILE = LOCAL / "preferences.json"
@@ -97,7 +98,11 @@ def validate(raw):
     active = raw.get("active")
     if not isinstance(active, str) or active not in {**PRESETS, **profiles}:
         raise ValueError("请选择剪辑预设")
+    transcriber = raw.get("transcriber", "whisper")
+    environment.repositories(transcriber)
     return {
+        "transcriber": transcriber,
+        "glossary": glossary.validate(raw.get("glossary", [])),
         "active": active,
         "custom": profiles,
         "agent": validate_agent(raw.get("agent")),
@@ -109,6 +114,8 @@ def read():
         if not FILE.exists():
             return {
                 "active": "screen",
+                "transcriber": environment.DEFAULT_TRANSCRIBER,
+                "glossary": [],
                 "custom": {},
                 "agent": AGENT.copy(),
                 "revision": 0,
@@ -122,7 +129,20 @@ def update(raw):
         current = read()
         if raw.get("revision") != current["revision"]:
             raise ValueError("设置已在其他窗口更新，请重新打开")
-        data = {**validate(raw), "revision": current["revision"] + 1}
+        data = {
+            **validate(
+                {
+                    **raw,
+                    "transcriber": raw.get("transcriber", current["transcriber"]),
+                    "glossary": raw.get("glossary", current["glossary"]),
+                }
+            ),
+            "revision": current["revision"] + 1,
+        }
+        if data["transcriber"] != current["transcriber"]:
+            model = environment.catalog()[data["transcriber"]]
+            if not model["installed"] or not model["runtime"]:
+                raise ValueError("请先安装所选转写模型和运行环境")
         save(FILE, data)
         return data
 

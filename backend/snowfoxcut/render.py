@@ -34,6 +34,7 @@ def render_recordings(runs, fps, folder, task):
     args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-n"]
     graph = []
     total = 0
+    input_index = 0
     if len(runs) > 1:
         size = json.loads(
             subprocess.check_output(
@@ -57,26 +58,32 @@ def render_recordings(runs, fps, folder, task):
         if task:
             task.check()
         source = Path(part["path"])
-        work = folder / str(i)
-        work.mkdir()
-        side, _ = atlas(
-            sections(source),
-            part["scale"],
-            work,
-            max(part["sourceFrames"], ranges[-1][1]),
-            fps,
-            target=str(i),
+        video = input_index
+        args += ["-i", str(source)]
+        input_index += 1
+        graph.append(
+            f"[{video}:v:0]fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={ranges[-1][1]}[screen{i}]"
         )
-        args += [
-            "-i",
-            str(source),
-            "-loop",
-            "1",
-            "-framerate",
-            str(fps),
-            "-i",
-            f"{i}/cursor.png",
-        ]
+        screen = f"[screen{i}]"
+        if source.suffix.lower() != ".mp4":
+            work = folder / str(i)
+            work.mkdir()
+            side, _ = atlas(
+                sections(source),
+                part["scale"],
+                work,
+                max(part["sourceFrames"], ranges[-1][1]),
+                fps,
+                target=str(i),
+            )
+            args += ["-loop", "1", "-framerate", str(fps), "-i", f"{i}/cursor.png"]
+            graph.append(
+                f"[{input_index}:v:0]format=rgba,sendcmd=f={i}/mouse.cmd,crop@icon{i}=w={side}:h={side}:x=0:y=0[ptr{i}]"
+            )
+            screen += (
+                f"[ptr{i}]overlay@mouse{i}=x=-20000:y=-20000:eval=frame:shortest=1,"
+            )
+            input_index += 1
         select = "+".join(f"between(n,{a},{b - 1})" for a, b in ranges)
         length = sum(b - a for a, b in ranges)
         total += length
@@ -87,10 +94,8 @@ def render_recordings(runs, fps, folder, task):
         )
         graph.extend(
             [
-                f"[{2 * i}:v:0]fps={fps}:start_time=0,tpad=stop_mode=clone:stop_duration=1,trim=end_frame={ranges[-1][1]}[screen{i}]",
-                f"[{2 * i + 1}:v:0]format=rgba,sendcmd=f={i}/mouse.cmd,crop@icon{i}=w={side}:h={side}:x=0:y=0[ptr{i}]",
-                f"[screen{i}][ptr{i}]overlay@mouse{i}=x=-20000:y=-20000:eval=frame:shortest=1,format=yuv420p,select='{select}',setpts=N/({fps}*TB){fit},setsar=1[v{i}]",
-                f"[{2 * i}:a:0]aresample=44100,asetnsamples=n={44100 // fps}:p=1,aselect='{select}',asetpts=N/SR/TB[a{i}]",
+                f"{screen}format=yuv420p,select='{select}',setpts=N/({fps}*TB){fit},setsar=1[v{i}]",
+                f"[{video}:a:0]aresample=44100,asetnsamples=n={44100 // fps}:p=1,aselect='{select}',asetpts=N/SR/TB[a{i}]",
             ]
         )
     graph.append(

@@ -28,6 +28,17 @@ def response(i, start=2, end=3, action="cut"):
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(
+            patch(
+                "snowfoxcut.settings.read",
+                return_value={
+                    "active": "screen",
+                    "custom": {},
+                    "transcriber": "whisper",
+                    "revision": 0,
+                },
+            )
+        )
         self.plan = {
             "name": "test",
             "revision": 4,

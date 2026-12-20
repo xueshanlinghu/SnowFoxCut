@@ -6,7 +6,8 @@ from datetime import datetime
 
 import numpy as np
 
-from . import join, pauses, settings
+from . import asr, join, pauses, settings
+from . import selection_speech as speech
 from .library import save
 from .media import HZ, envelope, pcm, spans, timeline_audio, transcribe
 from .pacing import has_restart
@@ -14,7 +15,17 @@ from .protection import locked
 from .render import kept
 from .review import cli_call, load, redact, snap
 
-TYPES = ("吞咽口水", "咳嗽", "打嗝", "旁人说话", "开关门", "重录", "长停顿", "重复表达")
+TYPES = (
+    "吞咽口水",
+    "咳嗽",
+    "打嗝",
+    "旁人说话",
+    "开关门",
+    "重录",
+    "长停顿",
+    "重复表达",
+    speech.FRAGMENT,
+)
 NOISE = {"吞咽口水", "咳嗽", "打嗝", "开关门"}
 
 
@@ -119,9 +130,11 @@ def isolated_sounds(x, start, fps, left, right):
 
 def evidence(folder, plan, left, right, types):
     fps = plan["fps"]
-    rows = load(folder / "asr.json")
+    rows = load(asr.transcript_path(folder, plan))
     segments = []
-    for a, b, lo, hi in ranges(plan, left, right):
+    parts = ranges(plan, left, right)
+    focus = bool(speech.SPEECH.intersection(types))
+    for a, b, lo, hi in parts:
         # Context is bounded by existing joins: never transcribe already removed takes.
         start = max(lo, a - 5 * fps) / fps
         end = min(hi, b + 5 * fps) / fps
@@ -134,9 +147,14 @@ def evidence(folder, plan, left, right, types):
         for l, r in spans(db < -39):
             if r - l >= 7:
                 quiet.append([round(start + l / 100, 3), round(start + r / 100, 3)])
-        # A newly opened project has no whole-project transcript yet.
+        # Use a fresh, bounded decode for speech even when the full transcript exists.
         local_rows = rows
-        if not rows and plan.get("linked"):
+        if (
+            (focus or not rows and plan.get("linked"))
+            and len(db)
+            and np.max(db) > -39
+            and np.ptp(db) > 1
+        ):
             local_rows = [
                 {
                     **r,
@@ -162,7 +180,10 @@ def evidence(folder, plan, left, right, types):
                 ],
             }
         )
-    return {"stage": "selection", "fps": fps, "types": types, "segments": segments}
+    packet = {"stage": "selection", "fps": fps, "types": types, "segments": segments}
+    if focus:
+        packet["joins"] = speech.inspect(folder, plan, parts, rows, redact)
+    return packet
 
 
 def group_sounds(edits, packet):
@@ -236,14 +257,17 @@ def resolve(plan, packet, result, db):
             )
             if interruption and item.get("restart") is not True:
                 continue
-            a = snap(db, l / fps, fps, plan["frames"], False)
-            b = snap(
-                db,
-                r / fps,
-                fps,
-                plan["frames"],
-                kind in ("旁人说话", "重录", "重复表达"),
-            )
+            if kind in speech.SPEECH and speech.candidate_for(packet, l, r):
+                a, b = l, r
+            else:
+                a = snap(db, l / fps, fps, plan["frames"], False)
+                b = snap(
+                    db,
+                    r / fps,
+                    fps,
+                    plan["frames"],
+                    kind in ("旁人说话", "重录", "重复表达"),
+                )
             if (
                 a is None
                 or b is None
@@ -261,13 +285,14 @@ def resolve(plan, packet, result, db):
             continue
         if any(locked(c) and c["start"] < r and l < c["end"] for c in plan["cuts"]):
             continue
+        bridge = speech.candidate_for(packet, l, r) if kind in speech.SPEECH else None
         edits.append(
             {
                 "start": l,
                 "end": r,
-                "kind": kind,
+                "kind": speech.FRAGMENT if bridge else kind,
                 "note": str(item["reason"])[:400],
-                "text": str(item["before"])[:240],
+                "text": speech.FRAGMENT if bridge else str(item["before"])[:240],
                 "after": str(item["after"])[:240],
             }
         )
@@ -293,9 +318,11 @@ def analyze(folder, plan, data, call=cli_call):
     directory.mkdir(parents=True)
     wave = np.asarray(load(folder / "wave.json"))
     edits = []
+    checks = []
     result = {"summary": ""}
     if semantic:
         packet = evidence(folder, plan, data["start"], data["end"], semantic)
+        packet["transcriber"] = settings.current().get("transcriber", "whisper")
         result = call(packet, directory)
         edits = resolve(plan, packet, result, wave)
     targets = {(e["start"], e["end"]) for e in edits if e["kind"] in join.SPEECH}
@@ -306,15 +333,23 @@ def analyze(folder, plan, data, call=cli_call):
             **plan,
             "cuts": sorted(
                 [c for c in plan["cuts"] if c["enabled"]]
-                + [{**e, "enabled": True} for e in edits],
+                + [
+                    {
+                        **e,
+                        "enabled": True,
+                        "selectionSeam": speech.candidate_for(
+                            packet, e["start"], e["end"]
+                        ),
+                    }
+                    for e in edits
+                ],
                 key=lambda c: c["start"],
             ),
         }
         checks = join.verify(
             folder,
             trial,
-            load(folder / "asr.json")
-            or [
+            [
                 {"start": a, "end": b, "text": text, "window": segment["context"][0]}
                 for segment in packet["segments"]
                 for a, b, text in segment["rows"]
@@ -332,12 +367,42 @@ def analyze(folder, plan, data, call=cli_call):
             edits = [e for e in edits if (e["start"], e["end"]) not in veto]
             summary = "剪后校验保留了部分口播。" + rejected[0]["reason"]
     detail = {}
+    if semantic and not edits and set(semantic) & speech.SPEECH:
+        # Also allow audition of a model-localized but unconfirmed take away
+        # from an existing seam. Apply all normal range and lock checks first.
+        unconfirmed = [
+            {**item, "confirmed": True}
+            for item in result["cuts"]
+            if item.get("confirmed") is False and item.get("kind") in speech.SPEECH
+        ]
+        options = resolve(plan, packet, {"cuts": unconfirmed}, wave)
+        if options:
+            detail["suggestion"] = options[0]
+        # An uncertain candidate can be auditioned, but never applied without consent.
+        for bridge in packet.get("joins", []):
+            c = bridge.get("candidate")
+            if not c:
+                continue
+            if any(
+                v["start"] == c["start"] and v["verdict"] in ("loss", "natural")
+                for v in checks
+            ):
+                continue
+            detail["suggestion"] = {
+                "start": c["start"],
+                "end": c["end"],
+                "kind": speech.FRAGMENT,
+                "text": speech.FRAGMENT,
+                "after": bridge["right"],
+                "note": "选区疑似残留半句，经试听确认。",
+            }
+            break
     if "长停顿" in types:
         local, protected = pauses.trim(
-            plan, wave, load(folder / "asr.json"), bounds, edits
+            plan, wave, load(asr.transcript_path(folder, plan)), bounds, edits
         )
         edits = sorted(edits + local, key=lambda e: e["start"])
-        detail = {"pauseThreshold": settings.values()["pause"], "protected": protected}
+        detail.update(pauseThreshold=settings.values()["pause"], protected=protected)
         save(directory / "pauses.json", {**detail, "bounds": bounds, "edits": local})
         if local:
             summary = f"已压缩 {len(local)} 处长停顿。" + summary
@@ -347,5 +412,9 @@ def analyze(folder, plan, data, call=cli_call):
                 if protected
                 else f"未找到可安全压缩的停顿（阈值 {detail['pauseThreshold']} 秒）。"
             )
+    if edits:
+        detail.pop("suggestion", None)
+    elif "suggestion" in detail:
+        save(directory / "suggestion.json", detail["suggestion"])
     save(directory / "validated.json", edits)
     return {"edits": edits, "summary": summary, **detail}

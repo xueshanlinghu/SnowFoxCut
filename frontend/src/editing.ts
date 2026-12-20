@@ -18,7 +18,9 @@ export function matches(c: Cut, f: string) {
       ? !!c.listen
       : f === "待复核"
         ? c.review
-        : c.kind.includes("重录") || c.kind === "旁人说话")
+        : c.kind.includes("重录") ||
+          c.kind === "旁人说话" ||
+          c.kind === "残留半句")
   );
 }
 // Both endpoints are output boundaries, never include hidden material at either edge.
@@ -39,8 +41,18 @@ export function insertEdits(
 ) {
   let next = [...cuts];
   for (const item of items) {
+    // A confirmed fragment can extend an automatic pause. Store the old
+    // decision so restoring the fragment keeps the existing pause edit.
     const covered = next.filter(
-      (c) => c.start < item.end && c.end > item.start,
+      (c) =>
+        (c.start < item.end && c.end > item.start) ||
+        (mode === "agent" &&
+          item.kind === "残留半句" &&
+          c.start === item.end &&
+          c.kind === "停顿" &&
+          c.enabled &&
+          !isLocked(c) &&
+          !c.editId),
     );
     if (mode === "agent" && covered.some(isLocked))
       throw Error("protectConflict");

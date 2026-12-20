@@ -16,10 +16,10 @@ type Environment = {
   signed: boolean;
   ffmpeg: string;
   ffprobe: string;
-  runtime: boolean;
-  model: string;
-  installed: boolean;
-  bytes: number;
+  transcribers: Record<
+    string,
+    { name: string; installed: boolean; runtime: boolean; bytes: number }
+  >;
   models: Record<string, string[]>;
 };
 type Usage = {
@@ -41,9 +41,11 @@ export function AgentSettings({
   tasks: TaskController;
 }) {
   const { config } = catalog;
+  const [transcriber, setTranscriber] = useState(config.transcriber);
   const [agent, setAgent] = useState(config.agent),
     [env, setEnv] = useState<Environment>(),
     [usage, setUsage] = useState<Usage>();
+  const choice = env?.transcribers?.[transcriber];
   const [checking, setChecking] = useState(true),
     [failure, fail] = useState(""),
     [testing, setTesting] = useState(false),
@@ -213,20 +215,40 @@ export function AgentSettings({
                 "Codex CLI",
                 env.cli.replace("codex-cli ", ""),
               )}
-              {indicator(env.runtime, "MLX Whisper")}
+              {indicator(
+                !!choice?.runtime,
+                transcriber === "whisper" ? "MLX Whisper" : "MLX Qwen3-ASR",
+              )}
               {indicator(!!env.ffmpeg, "FFmpeg", env.ffmpeg.split(" ")[2])}
               {indicator(!!env.ffprobe, "FFprobe", env.ffprobe.split(" ")[2])}
             </div>
             {!env.signed && <p>{t("setupCli")}</p>}
             {(!env.ffmpeg || !env.ffprobe) && <p>{t("setupFF")}</p>}
-            {!env.runtime && <p>{t("setupRuntime")}</p>}
+            {!choice?.runtime && <p>{t("setupRuntime")}</p>}
           </section>
           <section className="pref-section pref-model">
             <div className="pref-row">
-              <h3>{t("transcriber")}</h3>
-              {env.installed && (
+              <h3>
+                <label htmlFor="asr-model">{t("transcriber")}</label>
+              </h3>
+              <select
+                id="asr-model"
+                value={transcriber}
+                disabled={checking || downloading}
+                onChange={(e) => setTranscriber(e.target.value)}
+              >
+                {Object.entries(env.transcribers).map(([key, m]) => (
+                  <option key={key} value={key}>
+                    {key === "whisper" ? "Whisper Large v3 Turbo" : m.name}
+                    {key === catalog.recommendedTranscriber
+                      ? " · " + t("recommended")
+                      : ""}
+                  </option>
+                ))}
+              </select>
+              {choice?.installed && (
                 <span className="pref-badge">
-                  {t("available")} · {(env.bytes / 1e9).toFixed(2)} GB
+                  {t("available")} · {(choice.bytes / 1e9).toFixed(2)} GB
                 </span>
               )}
               <button
@@ -234,22 +256,33 @@ export function AgentSettings({
                 className="pref-link"
                 disabled={tasks.busy || testing || checking}
                 onClick={() => {
-                  if (!env.installed || confirm(t("repairAsk")))
-                    void tasks.submit("/model-download", {});
+                  if (!choice?.installed || confirm(t("repairAsk")))
+                    void tasks.submit("/model-download", { transcriber });
                 }}
               >
                 <Download />
                 {t(
                   downloading
                     ? "download"
-                    : env.installed
+                    : choice?.installed
                       ? "repair"
                       : "install",
                 )}
               </button>
             </div>
-            <p>{env.model}</p>
-            {!env.installed && <small>{t("downloadHint")}</small>}
+
+            {!choice?.installed && (
+              <small>
+                {t("downloadHint", {
+                  size:
+                    transcriber === "whisper"
+                      ? "1.6"
+                      : transcriber === "qwen-small"
+                        ? "3.7"
+                        : "6.5",
+                })}
+              </small>
+            )}
             {downloading && (
               <div className="pref-row">
                 <LoaderCircle className="spin" />
@@ -296,8 +329,15 @@ export function AgentSettings({
         <button
           type="submit"
           className="primary"
-          disabled={testing || invalid || checking}
-          onClick={() => submit({ ...config, agent })}
+          disabled={
+            testing ||
+            invalid ||
+            checking ||
+            downloading ||
+            (transcriber !== config.transcriber &&
+              (!choice?.installed || !choice.runtime))
+          }
+          onClick={() => submit({ ...config, agent, transcriber })}
         >
           {t("saveSettings")}
         </button>

@@ -5,11 +5,11 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import background, cam, quick_preview, settings
+from . import asr, background, cam, glossary, quick_preview, settings
 from .detect import detect
 from .library import save
 from .media import HZ, envelope, pause_words, pcm, timeline_audio, transcribe
-from .protection import locked
+from .protection import locked, preserve_inserts
 from .sources import click_times, inspect_sources, version_of
 
 
@@ -134,9 +134,15 @@ def prepare_review(folder, plan, task):
         settings.detection(settings.BASE),
     )
     changed = previous != settings.detection()
+    model = asr.current()
+    changed = changed or model != plan.get("transcriber", "whisper")
+    version = glossary.fingerprint(settings.current().get("glossary", []))
+    changed = changed or version != plan.get("glossaryVersion", "")
+    plan = {**plan, "transcriber": model, "glossaryVersion": version}
+    cache = asr.transcript_path(folder, plan)
+    rows = json.loads(cache.read_bytes()) if cache.is_file() else []
     if not plan.get("linked") and not changed:
         return plan
-    rows = json.loads((folder / "asr.json").read_bytes())
     if plan.get("analyzed") and rows and not changed:
         return plan
     task.report("transcribe", 0)
@@ -152,7 +158,7 @@ def prepare_review(folder, plan, task):
         )
         if not rows:
             raise ValueError("没有识别到讲解")
-        save(folder / "asr.json", rows)
+        save(cache, rows)
     task.report("detect")
 
     def recheck(x, l, r):
@@ -178,5 +184,6 @@ def prepare_review(folder, plan, task):
         "analyzed": True,
         "cuts": sorted(retained + extra, key=lambda c: c["start"]),
     }
+    draft = preserve_inserts(draft, plan["cuts"])
     save(folder / "machine.json", draft)
     return draft

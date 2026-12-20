@@ -35,6 +35,10 @@ export const editorStrings: Record<string, string> = {
   "音画偏移，需另行核对": "Audio and video are out of sync.",
   "素材重复、重叠或时间线存在空隙":
     "The timeline has a gap or overlapping clips.",
+  "工程素材仅支持 TREC 和 MP4": "Only TREC and MP4 media are supported.",
+  工程目录内缺少素材: "A media file is missing from the project folder.",
+  素材需要一条视频轨和一条音轨:
+    "Each file needs a video track and an audio track.",
   工程目录内缺少原录: "A recording is missing from the project folder.",
   "仅支持单音轨 TREC": "Only single-audio-track TREC files are supported.",
   "每份录屏需要一条视频轨和一条音轨。":

@@ -1,8 +1,9 @@
 import { txt as tr, errorText } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { History, LoaderCircle, Sparkles, X } from "lucide-react";
-import { time, type Cut } from "./model";
-import type { Range } from "./editing";
+import { compose, time, type Cut, type Sequence } from "./model";
+import { insertEdits, type Range } from "./editing";
+import { playbackSpans, spliceAudio } from "./playback";
 type Props = {
   range: Range | null;
   items: Cut[];
@@ -11,7 +12,12 @@ type Props = {
   close: () => void;
   undo: (id: string) => void;
   focus: (id: string) => void;
-  submit: (types: string[]) => Promise<void>;
+  submit: (types: string[]) => Promise<Cut | undefined>;
+  apply: (cut: Cut) => void;
+  sequence: Sequence;
+  audioUrl: string;
+  cuts: Cut[];
+  frames: number;
   processing: boolean;
 };
 export function SelectionDialog({
@@ -23,6 +29,11 @@ export function SelectionDialog({
   undo,
   focus,
   submit,
+  apply,
+  sequence,
+  audioUrl,
+  cuts,
+  frames,
   processing,
 }: Props) {
   const panel = useRef<HTMLElement>(null);
@@ -41,6 +52,60 @@ export function SelectionDialog({
     return () => window.clearInterval(timer);
   }, [processing]);
   const [message, setMessage] = useState("");
+  const [suggestion, suggest] = useState<Cut>();
+  const [playing, play] = useState("");
+  const player = useRef<HTMLAudioElement | null>(null);
+  const token = useRef(0);
+  function stop() {
+    token.current++;
+    if (player.current) {
+      player.current.pause();
+      URL.revokeObjectURL(player.current.src);
+      player.current = null;
+    }
+  }
+  useEffect(() => stop, []);
+  async function audition(kind: string, c: Cut) {
+    stop();
+    if (playing === kind) {
+      play("");
+      return;
+    }
+    play(kind);
+    const id = token.current;
+    try {
+      const trial =
+        kind === "playAfter"
+          ? compose(insertEdits(cuts, [{ ...c, enabled: true }]), frames)
+          : sequence;
+      const response = await fetch(audioUrl);
+      if (!response.ok) throw Error(tr("读取录音失败"));
+      const data = await response.arrayBuffer();
+      if (id !== token.current) return;
+      const spans = playbackSpans(
+        trial,
+        Math.max(0, trial.output(c.start) - fps * 3),
+        Math.min(trial.total, trial.output(c.end) + fps * 3),
+      );
+      const audio = new Audio(
+        URL.createObjectURL(spliceAudio(data, fps, spans)),
+      );
+      player.current = audio;
+      audio.onended = () => {
+        if (token.current === id) {
+          stop();
+          play("");
+        }
+      };
+      await audio.play();
+    } catch (e) {
+      if (id === token.current) {
+        stop();
+        play("");
+        setMessage(errorText(e));
+      }
+    }
+  }
   const title = range ? "选区 AI 复核" : "新增剪口记录";
   const dismiss = () => {
     if (!processing) close();
@@ -96,7 +161,27 @@ export function SelectionDialog({
           </button>
         </div>
         <div className="reviewBody" tabIndex={0}>
-          {range ? (
+          {suggestion ? (
+            <>
+              <strong>
+                {tr("reviewMaybe", { kind: tr(suggestion.kind) })} ·{" "}
+                {time(sequence.output(suggestion.start), fps)} –{" "}
+                {time(sequence.output(suggestion.end), fps)}
+              </strong>
+              <div className="suggest-audio">
+                {["playBefore", "playAfter"].map((kind) => (
+                  <button
+                    key={kind}
+                    aria-pressed={playing === kind}
+                    onClick={() => void audition(kind, suggestion)}
+                  >
+                    {tr(playing === kind ? "stop" : kind)}
+                  </button>
+                ))}
+              </div>
+              {message && <p role="alert">{message}</p>}
+            </>
+          ) : range ? (
             <>
               <div className="selectionTime">
                 <span>
@@ -133,7 +218,7 @@ export function SelectionDialog({
               <div className="selection-impact" aria-live="polite">
                 <p>{tr(localOnly ? "pauseLocal" : "rangeRisk")}</p>
                 {picked.some((k) =>
-                  ["重录", "重复表达", "旁人说话"].includes(k),
+                  ["重录", "重复表达", "旁人说话", "残留半句"].includes(k),
                 ) && <p>{tr("extraCheck")}</p>}
               </div>
               {processing && (
@@ -174,27 +259,45 @@ export function SelectionDialog({
             </>
           )}
         </div>
-        {range && (
+        {suggestion ? (
           <div className="reviewFoot">
-            <button onClick={dismiss} disabled={processing}>
-              {tr("取消")}
-            </button>
             <button
-              className="primary"
-              disabled={processing || !picked.length}
-              onClick={async () => {
+              onClick={() => {
+                stop();
+                play("");
+                suggest(undefined);
                 setMessage("");
-                try {
-                  await submit(picked);
-                } catch (e) {
-                  setMessage((e as Error).message);
-                }
               }}
             >
-              {processing ? <LoaderCircle className="spin" /> : <Sparkles />}
-              {tr(localOnly ? "trimPauses" : "selectedCut")}
+              {tr("changeTypes")}
+            </button>
+            <button className="primary" onClick={() => apply(suggestion)}>
+              {tr("applySuggestion")}
             </button>
           </div>
+        ) : (
+          range && (
+            <div className="reviewFoot">
+              <button onClick={dismiss} disabled={processing}>
+                {tr("取消")}
+              </button>
+              <button
+                className="primary"
+                disabled={processing || !picked.length}
+                onClick={async () => {
+                  setMessage("");
+                  try {
+                    suggest(await submit(picked));
+                  } catch (e) {
+                    setMessage((e as Error).message);
+                  }
+                }}
+              >
+                {processing ? <LoaderCircle className="spin" /> : <Sparkles />}
+                {tr(localOnly ? "trimPauses" : "selectedCut")}
+              </button>
+            </div>
+          )
         )}
       </section>
     </div>

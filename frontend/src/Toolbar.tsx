@@ -104,9 +104,15 @@ export function Toolbar({
     openFolder: { run: () => pick(true), disabled: busy },
     recent: { run: () => setRecent(true), disabled: busy },
     ...Object.fromEntries(
-      ["language", "preferences", "keys", "agent", "about", "theme"].map(
-        (name) => [name, { run: () => modal(name) }],
-      ),
+      [
+        "language",
+        "preferences",
+        "keys",
+        "agent",
+        "glossary",
+        "about",
+        "theme",
+      ].map((name) => [name, { run: () => modal(name) }]),
     ),
     tasks: { run: () => tasks.show(true) },
     ...commands,
@@ -193,7 +199,8 @@ export function Toolbar({
     }
   }
   const needsAction = ["render", "unsavedTitle", "conflict"].includes(dialog);
-  const settings = dialog === "preferences" || dialog === "agent";
+  const settings =
+    dialog === "preferences" || dialog === "agent" || dialog === "glossary";
   return (
     <>
       <header className="cc-header">

@@ -24,6 +24,16 @@ def media_folder(folder, slot):
     return folder if slot == 0 else folder / f"media-{slot}"
 
 
+def pointers(folder, plan):
+    """Keep the media slot index stable for sources without a cursor track."""
+    return [
+        {"size": 0, "events": []}
+        if Path(path).suffix.lower() == ".mp4"
+        else json.loads((media_folder(folder, i) / "pointer.json").read_bytes())
+        for i, (path, _) in enumerate(recordings(plan["parts"]))
+    ]
+
+
 def ready(folder, plan):
     """Missing pointer caches are rebuilt in place and must not force a new edit job."""
     if plan.get("direct"):
@@ -246,10 +256,11 @@ def prepare(parts, fps, folder, jobs, task):
             work.mkdir(exist_ok=True)
             src = Path(path)
             cached_media(src, work, jobs, task)
-            save(
-                work / "pointer.json",
-                pointer_table(src, scale, work, frames[path], fps),
-            )
+            if src.suffix.lower() != ".mp4":
+                save(
+                    work / "pointer.json",
+                    pointer_table(src, scale, work, frames[path], fps),
+                )
         project_audio(parts, fps, folder, task)
         with wave.open(str(folder / "voice.wav"), "rb") as audio:
             if audio.getnframes() != sum(p["frames"] for p in parts) * (44100 // fps):

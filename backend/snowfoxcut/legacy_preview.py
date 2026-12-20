@@ -17,7 +17,7 @@ def standalone_media(plan):
     template = Path(plan["template"])
     paths = tuple(dict.fromkeys(Path(part["path"]) for part in plan["parts"]))
     if any(
-        path.suffix.lower() != ".trec"
+        path.suffix.lower() not in sources.MEDIA_SUFFIXES
         or path.is_symlink()
         or path.resolve().parent != template.resolve().parent
         for path in paths

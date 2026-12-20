@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from . import (
     PACKAGE_DIR,
     __version__,
+    asr,
     background,
     cam,
     codex,
@@ -29,6 +30,7 @@ from .filmstrip import overview, strip
 from .library import LOCAL, save
 from .protection import ensure_preserved, load_plan
 from .quick_preview import media_folder, recordings
+from .quick_preview import pointers as pointer_tables
 from .render import kept
 from .selection import TYPES, analyze
 from .tasks import Worker
@@ -180,6 +182,9 @@ def accept_review(folder, plan, result):
     list(kept(plan))
     plan["revision"] += 1
     plan["reviewRun"] = result["run"]
+    if "transcriber" in result:
+        plan["transcriber"] = result["transcriber"]
+        plan["glossaryVersion"] = result.get("glossaryVersion", "")
     if "detection" in result:
         plan["detection"] = result["detection"]
     if plan.get("linked"):
@@ -318,6 +323,7 @@ class Handler(BaseHTTPRequestHandler):
                         "presets": settings.PRESETS,
                         "limits": settings.LIMITS,
                         "efforts": settings.EFFORTS,
+                        "recommendedTranscriber": environment.DEFAULT_TRANSCRIBER,
                     }
                 )
             if path == "/environment":
@@ -341,15 +347,22 @@ class Handler(BaseHTTPRequestHandler):
                     worker.get(urlsplit(self.path).query.removeprefix("wait="))
                 )
         elif path == "/settings":
-            return self.reply(settings.update(read_request(self, 65536)))
+            return self.reply(settings.update(read_request(self, 2 * 1024 * 1024)))
         elif path == "/agent-test":
             data = read_request(self, 2048)
             if worker.get()["state"] == "running":
                 raise ValueError("已有任务正在运行")
             return self.reply({"usage": codex.test(data)})
         elif path == "/model-download":
-            read_request(self, 256)
-            return self.reply(worker.submit("download", None, environment.download))
+            key = read_request(self, 256).get(
+                "transcriber", environment.DEFAULT_TRANSCRIBER
+            )
+            environment.repositories(key)
+            return self.reply(
+                worker.submit(
+                    "download", None, lambda task: environment.download(task, key)
+                )
+            )
         elif path == "/open":
             data = read_request(self, 4096)
             return self.reply(
@@ -391,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
                     src, "video/mp4" if direct else None, limit=limit
                 )
             if kind == "pointer":
+                if slots and Path(slots[slot][0]).suffix.lower() == ".mp4":
+                    return self.send_error(404)
                 background.wait(folder, plan, "pointer")
                 return self.serve_file(work / "cursor.png")
             work.mkdir(exist_ok=True)
@@ -444,12 +459,7 @@ class Handler(BaseHTTPRequestHandler):
                     background.wait(folder, plan, "audio")
                     return self.serve_file(folder / "wave.json")
                 background.wait(folder, plan, "pointer")
-                return self.reply(
-                    [
-                        load(media_folder(folder, i) / "pointer.json")
-                        for i in range(len(recordings(plan["parts"])))
-                    ]
-                )
+                return self.reply(pointer_tables(folder, plan))
             if action == "preview":
                 return self.serve_file(folder / "preview.mp4")
             if action == "audio":
@@ -494,10 +504,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif plan.get("recordingMap"):
                     background.wait(folder, plan, "pointer")
                 pointers = (
-                    [
-                        load(media_folder(folder, i) / "pointer.json")
-                        for i in range(len(recordings(plan["parts"])))
-                    ]
+                    pointer_tables(folder, plan)
                     if plan.get("recordingMap") and not direct
                     else []
                 )
@@ -511,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
                         "initial": load(folder / "initial.json")["cuts"],
                         "wave": [] if direct else load(folder / "wave.json"),
                         "mediaCount": len(recordings(plan["parts"])) if direct else 0,
-                        "rows": load(folder / "asr.json"),
+                        "rows": load(asr.transcript_path(folder, plan)),
                         "rendered": load(folder / "preview.json")
                         if not plan.get("recordingMap")
                         and (folder / "preview.mp4").exists()

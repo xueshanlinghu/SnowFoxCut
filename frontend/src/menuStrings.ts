@@ -40,6 +40,7 @@ export const labels: Record<string, string[]> = {
   language: ["界面语言", "Display language"],
   preferences: ["剪辑偏好…", "Editing preferences…"],
   agent: ["剪辑 Agent", "Editing Agent"],
+  glossary: ["术语词典", "Glossary"],
   keys: ["键盘快捷键", "Keyboard shortcuts"],
   about: ["关于 SnowFoxCut", "About SnowFoxCut"],
   appVersion: ["版本", "Version"],

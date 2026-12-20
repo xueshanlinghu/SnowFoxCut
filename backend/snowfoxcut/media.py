@@ -2,7 +2,7 @@ import subprocess
 
 import numpy as np
 
-from .environment import require_model
+from . import asr
 
 HZ = 16000
 
@@ -36,25 +36,15 @@ def spans(mask):
 
 
 def transcribe(signal, progress=None):
-    import mlx_whisper
-
-    model = require_model()
     rows = []
     # Keep overlapping windows for reviewing false starts, never splice words by ASR time.
-    for offset in range(0, len(signal) // HZ, 22):
+    for offset in range(0, (len(signal) + HZ - 1) // HZ, 22):
         if progress:
             progress(offset * HZ, len(signal))
         clip = signal[offset * HZ : (offset + 26) * HZ]
         if len(clip) < HZ // 2:
             break
-        result = mlx_whisper.transcribe(
-            clip,
-            path_or_hf_repo=str(model),
-            language="zh",
-            condition_on_previous_text=False,
-            temperature=0,
-        )
-        for seg in result["segments"]:
+        for seg in asr.decode(clip):
             rows.append(
                 {
                     "start": round(offset + seg["start"], 3),
@@ -70,20 +60,6 @@ def transcribe(signal, progress=None):
 
 def pause_words(signal, left, right):
     """Decode a short independent window so the model is less likely to collapse a restart."""
-    import mlx_whisper
-
-    model = require_model()
     start = max(0, int(left) - 3)
-    result = mlx_whisper.transcribe(
-        signal[start * HZ : (int(right) + 10) * HZ],
-        language="zh",
-        path_or_hf_repo=str(model),
-        temperature=0,
-        condition_on_previous_text=False,
-        word_timestamps=True,
-    )
-    return [
-        (round(start + w["start"], 3), w["word"])
-        for seg in result["segments"]
-        for w in seg["words"]
-    ]
+    words = asr.decode(signal[start * HZ : (int(right) + 10) * HZ], "words")
+    return [(round(start + w["start"], 3), w["text"]) for w in words]

@@ -1788,3 +1788,18 @@ nav:has(.priorityBadge) {
     white-space: normal;
   }
 }
+
+.selectionDialog .suggest-audio {
+  display: flex;
+  gap: 10px;
+}
+.suggest-audio button {
+  flex: 1;
+  background: var(--soft);
+  padding: 10px;
+  color: var(--ink);
+}
+.suggest-audio button[aria-pressed="true"] {
+  background: var(--tint);
+  color: var(--blue);
+}

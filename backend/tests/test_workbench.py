@@ -93,6 +93,73 @@ class LinkedProjects(unittest.TestCase):
         self.plan["revision"] += 1
         save(self.folder / "edit.json", self.plan)
 
+    def test_mp4_between_two_ranges_of_one_recording(self):
+        from snowfoxcut import background, protection, quick_preview, sources
+
+        doc = json.loads(self.original)
+        video = self.root / "insert.MP4"
+        video.write_bytes(b"video")
+        doc["sourceBin"].append(
+            {"id": 6, "src": r"C:\media\insert.MP4", "sourceTracks": []}
+        )
+        clips = doc["timeline"]["sceneTrack"]["scenes"][0]["csml"]["tracks"][0][
+            "medias"
+        ]
+        middle = make_clip(30, 30, 10, 50)
+        middle["video"]["src"] = middle["audio"]["src"] = 6
+        clips[1:] = [middle, make_clip(20, 80, 150, 30)]
+        self.path.write_text(json.dumps(doc))
+        inspected = {}
+        _, parts, fps = inspect_sources(self.path, timeline=True, inspected=inspected)
+        self.assertEqual(inspected[video]["videoBytes"], 5)
+        self.assertEqual(
+            quick_preview.mapping(parts),
+            [[0, 100, 30, 0], [30, 10, 50, 1], [80, 150, 30, 0]],
+        )
+        save(self.folder / "pointer.json", {"size": 16, "events": []})
+        plan = {"parts": parts, "cuts": []}
+        self.assertEqual(
+            [t["size"] for t in quick_preview.pointers(self.folder, plan)], [16, 0]
+        )
+        with patch.object(sources, "sections", side_effect=AssertionError):
+            self.assertEqual(sources.click_times([parts[1]], fps), [])
+        self.assertEqual(protection.inserts(plan), [(30, 80)])
+        with patch.object(
+            cam,
+            "read_link",
+            return_value={
+                "path": str(self.path),
+                "media": {str(video): [5, video.stat().st_mtime_ns]},
+            },
+        ):
+            self.assertEqual(background.recording(self.folder, plan, 1), video)
+            video.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                background.recording(self.folder, plan, 1)
+
+    def test_full_review_protects_mp4_but_keeps_hand_edits(self):
+        from snowfoxcut.protection import preserve_inserts
+
+        original = [{"start": 26, "end": 33, "editId": "hand"}]
+        plan = {
+            "parts": [{"at": 30, "frames": 50, "path": "insert.mp4"}],
+            "cuts": [
+                {"start": 0, "end": 10},
+                {"start": 22, "end": 30},
+                {"start": 32, "end": 35},
+                {"start": 75, "end": 85},
+                {"start": 80, "end": 90},
+            ],
+        }
+        self.assertEqual(
+            preserve_inserts(plan, original)["cuts"],
+            [plan["cuts"][0], *original, plan["cuts"][-1]],
+        )
+        self.assertEqual(
+            preserve_inserts(plan, [])["cuts"],
+            [plan["cuts"][0], plan["cuts"][1], plan["cuts"][-1]],
+        )
+
     def test_open_keeps_order_and_only_retained_ranges(self):
         self.assertEqual(self.plan["frames"], 60)
         self.assertEqual(

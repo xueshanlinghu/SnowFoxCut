@@ -243,3 +243,67 @@
     margin-left: 0;
   }
 }
+.glossary .term-search {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 100px;
+}
+.term-search svg {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.term-search input {
+  width: 100%;
+  padding-left: 34px;
+}
+.term-list {
+  overflow-y: auto;
+  max-height: min(47dvh, 420px);
+  margin-top: 16px;
+  overscroll-behavior: contain;
+}
+.term-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 32px;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 3px;
+}
+.term-labels {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  font-size: 13px;
+  color: var(--muted);
+  padding-bottom: 8px;
+}
+.term-line input {
+  width: 100%;
+  font-size: 14px;
+}
+.term-line input[aria-invalid="true"] {
+  border-color: var(--priority);
+}
+.term-line button {
+  color: var(--muted);
+  width: 32px;
+  height: 32px;
+}
+.term-line button:hover {
+  color: var(--priority);
+  background: var(--soft);
+}
+.glossary .cc-actions small {
+  margin-right: auto;
+}
+.glossary .term-empty {
+  padding: 32px 0;
+  text-align: center;
+  background: var(--soft);
+  border-radius: 8px;
+}

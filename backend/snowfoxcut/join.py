@@ -6,7 +6,7 @@ from threading import Lock
 
 import numpy as np
 
-from . import paragraph, retake_cues, takes
+from . import asr, paragraph, retake_cues, takes
 from .detect import normalize
 from .library import save
 from .media import HZ, pcm, spans, timeline_audio, transcribe
@@ -16,7 +16,7 @@ from .render import kept
 # MLX shares its model within the server process.
 _asr_lock = Lock()
 PARAGRAPH_FOLLOW_SECONDS = 60
-SPEECH = {"重录", "重复", "重复表达", "旁人说话", "整段重录", "补录衔接"}
+SPEECH = {"残留半句", "重录", "重复", "重复表达", "旁人说话", "整段重录", "补录衔接"}
 
 
 def needs_check(c, wave, fps, late):
@@ -47,6 +47,8 @@ def transcribe_clip(signal):
     if len(signal) < HZ // 2:
         return ""
     with _asr_lock:
+        if asr.current() != "whisper":
+            return asr.decode(signal, "text")
         return " ".join(row["text"] for row in transcribe(signal))
 
 
@@ -232,6 +234,8 @@ def evidence(
             continuation["retainedRight"] = redact(
                 transcribe_clip(edited[round(seam * HZ) :])
             )
+        if c.get("selectionSeam"):
+            continuation["selectionSeam"] = c["selectionSeam"]
         if c.get("recordingCue"):
             continuation.update(retake_cues.evidence(c, redact))
             continuation["retainedLeft"] = redact(

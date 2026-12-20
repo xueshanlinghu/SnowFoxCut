@@ -56,3 +56,27 @@ def ensure_preserved(original, proposed):
             continue
         if [item for item in proposed if overlaps(c, item)] != [c]:
             raise ValueError("复核与锁定剪口冲突，已保留原时间线")
+
+
+def inserts(plan):
+    """Protect authored MP4 inserts during full automatic edits only."""
+    return [
+        (p["at"], p["at"] + p["frames"])
+        for p in plan.get("parts", [])
+        if str(p.get("path", "")).lower().endswith(".mp4")
+    ]
+
+
+def preserve_inserts(plan, original):
+    ranges = inserts(plan)
+    if not ranges:
+        return plan
+
+    def touches(c):
+        return any(c["start"] < b and c["end"] > a for a, b in ranges)
+
+    # Explicit existing cuts still apply, including manual edits across a seam.
+    kept = [c for c in plan["cuts"] if not touches(c)]
+    old = [c.copy() for c in original if touches(c)]
+    kept = [c for c in kept if not any(overlaps(c, v) for v in old)]
+    return {**plan, "cuts": sorted(kept + old, key=lambda c: c["start"])}

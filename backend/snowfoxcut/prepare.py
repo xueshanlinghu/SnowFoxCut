@@ -4,10 +4,11 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import quick_preview
+from . import asr, glossary, quick_preview, settings
 from .detect import detect
 from .library import LOCAL, save
 from .media import envelope, pause_words, pcm, timeline_audio, transcribe
+from .protection import preserve_inserts
 from .render import export, kept
 from .sources import click_times, inspect_sources, version_of
 from .tasks import Task
@@ -36,12 +37,23 @@ def prepare(path, full=False):
         if len(signal) < 16000:
             raise ValueError("录音过短")
         rows = transcribe(signal)
-        save(work / "asr.json", rows)
+        model = asr.current()
+        vocabulary = glossary.fingerprint(settings.current().get("glossary", []))
+        save(
+            asr.transcript_path(
+                work, {"transcriber": model, "glossaryVersion": vocabulary}
+            ),
+            rows,
+        )
+        if model != "whisper" or vocabulary:
+            save(work / "asr.json", [])
         cuts = detect(signal, rows, clicks, fps, frames, recheck=pause_words)
         waveform = envelope(signal).round().astype(int).tolist()
         save(work / "wave.json", waveform)
         plan = {
             "name": path.stem,
+            "transcriber": model,
+            "glossaryVersion": vocabulary,
             "parts": parts,
             "clicks": clicks,
             "source": str(source),
@@ -54,6 +66,7 @@ def prepare(path, full=False):
             "cuts": cuts,
             "revision": 0,
         }
+        plan = preserve_inserts(plan, [])
         list(kept(plan))
         save(work / "machine.json", plan)
         save(work / "initial.json", plan)

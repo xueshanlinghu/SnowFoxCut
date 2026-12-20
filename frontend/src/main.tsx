@@ -419,7 +419,8 @@ function Editor({
   const mappedAudio = !!mapping && (mapping.length > 1 || mapping[0][1] !== 0);
   const player = useRecording(url, mapping, fps, multi);
   const { video, picture } = player;
-  const pointer = pointers?.[picture.slot] ?? data.pointer;
+  const track = pointers?.[picture.slot] ?? data.pointer;
+  const pointer = track?.size ? track : null;
   useEffect(() => {
     if (!pointer || !opening) return;
     let alive = true;
@@ -985,6 +986,7 @@ function Editor({
       const r = await request<{
         edits: Cut[];
         summary: string;
+        suggestion?: Cut;
         pauseThreshold?: number;
         protected?: boolean;
       }>(url + "selection", { revision: rev.current, ...range, types });
@@ -998,6 +1000,7 @@ function Editor({
             seconds: r.pauseThreshold,
           }),
         );
+      if (!r.edits.length && r.suggestion) return r.suggestion;
       if (!r.edits.length)
         throw Error(
           t("选区未改动。未确认问题或没有合适的剪切边界。") + r.summary,
@@ -1319,6 +1322,11 @@ function Editor({
             select(cuts.findIndex((c) => c.editId === id));
           }}
           submit={submitRange}
+          apply={(c) => addEdits([c], "选区 AI")}
+          frames={frames}
+          audioUrl={url + "audio"}
+          sequence={seq}
+          cuts={cuts}
         />
       )}
       <main inert={waiting} className={sidebar ? "" : "cc-wide"}>
@@ -1638,15 +1646,15 @@ function Editor({
               <div className="words" key={active}>
                 <p
                   className={
-                    ["重录", "重复", "补录衔接", "旁人说话"].some((k) =>
-                      selected.kind.includes(k),
+                    ["重录", "重复", "补录衔接", "旁人说话", "残留半句"].some(
+                      (k) => selected.kind.includes(k),
                     ) && selected.enabled
                       ? "deleted"
                       : ""
                   }
                 >
                   {selected.kind === "整段重录" && t("第一遍节选 · ")}
-                  {(["手动选区", "原录空白"].includes(selected.text)
+                  {(["手动选区", "原录空白", "残留半句"].includes(selected.text)
                     ? t(selected.text)
                     : selected.text) ||
                     context?.text ||

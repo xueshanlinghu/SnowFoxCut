@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import cam, cursor, legacy_preview, progressive, quick_preview
 from .media import HZ, envelope, pcm
+from .sources import MEDIA_SUFFIXES
 
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="preview")
 _lock = threading.Lock()
@@ -16,7 +17,7 @@ _running = {}
 
 
 def recording(folder, plan, slot):
-    """Only serve the local TREC selected when this job was created."""
+    """Only serve the local media selected when this job was created."""
     sources = quick_preview.recordings(plan["parts"])
     if not 0 <= slot < len(sources):
         raise ValueError("录屏不存在")
@@ -30,7 +31,7 @@ def recording(folder, plan, slot):
         }
     if (
         not link
-        or path.suffix.lower() != ".trec"
+        or path.suffix.lower() not in MEDIA_SUFFIXES
         or path.is_symlink()
         or path.resolve().parent != Path(link["path"]).parent
         or str(path) not in link["media"]
@@ -70,6 +71,8 @@ def _audio(folder, plan):
 
 def _pointers(folder, plan):
     for slot, (path, scale) in enumerate(quick_preview.recordings(plan["parts"])):
+        if Path(path).suffix.lower() == ".mp4":
+            continue
         work = quick_preview.media_folder(folder, slot)
         work.mkdir(exist_ok=True)
         if cursor.cached(work):
@@ -95,7 +98,8 @@ def _finished(folder, plan, kind):
         return (folder / "voice.wav").exists() and (folder / "wave.json").exists()
     return all(
         cursor.cached(quick_preview.media_folder(folder, i))
-        for i in range(len(quick_preview.recordings(plan["parts"])))
+        for i, (path, _) in enumerate(quick_preview.recordings(plan["parts"]))
+        if Path(path).suffix.lower() != ".mp4"
     )
 
 

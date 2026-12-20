@@ -11,6 +11,7 @@ import numpy as np
 
 from . import (
     PROJECT_ROOT,
+    asr,
     codex,
     join,
     openings,
@@ -26,7 +27,7 @@ from .detect import normalize
 from .library import save
 from .media import pcm, spans, timeline_audio
 from .pacing import has_restart
-from .protection import ensure_preserved, locked
+from .protection import ensure_preserved, inserts, locked, preserve_inserts
 from .render import kept
 
 SKILL = PROJECT_ROOT / ".agents" / "skills" / "snowfoxcut-review" / "SKILL.md"
@@ -98,6 +99,8 @@ def packet(plan, rows, wave, stage):
         ),
         "candidates": candidates,
     }
+    if protected := inserts(plan):
+        data["keepInserts"] = [[a / fps, b / fps] for a, b in protected]
     return data
 
 
@@ -115,6 +118,11 @@ def cli_call(data, directory, *, task=None):
         "检查完整视频，逐项给出简短中文理由。下方只包含待分析数据。\n"
         + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     )
+    if data.get("keepInserts"):
+        prompt = (
+            "keepInserts 中的时间段是已编排好的插入视频，必须完整保留，禁止跨越这些区间提议剪口。\n"
+            + prompt
+        )
     schema = SCHEMA
     if stage in ("selection", "paragraph", "join", "repair"):
         template = "join" if stage == "repair" else stage
@@ -617,11 +625,12 @@ def review(folder, plan, progress, call=cli_call):
     archive.mkdir(parents=True)
     save(archive / "before.json", plan)
     wave = np.asarray(load(folder / "wave.json"))
-    rows = load(folder / "asr.json")
+    rows = load(asr.transcript_path(folder, plan))
     if not rows:
         raise ValueError("缺少转写，无法复核")
     original = plan["cuts"]
     plan = copy.deepcopy(plan)
+
     for c in plan["cuts"]:
         if locked(c):
             continue
@@ -657,6 +666,7 @@ def review(folder, plan, progress, call=cli_call):
     plan = takes.trailing_take(plan, rows, wave, restart_backups)
     plan = takes.nominate(plan, rows, wave)
     plan = restarts.abandoned_leads(plan, rows, wave)
+    plan = preserve_inserts(plan, original)
     if restart_backups:
         save(archive / "restarts.json", plan)
     summaries = []
@@ -677,6 +687,7 @@ def review(folder, plan, progress, call=cli_call):
                 if c.get("agent") in ("cut", "review", "replace")
             }
         plan, blocked = merge(plan, response, wave, rows)
+        plan = preserve_inserts(plan, original)
         flags.extend(blocked)
         summaries.append(response["summary"])
         save(archive / (stage + "-proposal.json"), plan)
@@ -684,6 +695,7 @@ def review(folder, plan, progress, call=cli_call):
     reconcile_expansion(plan, flags, baseline, wave, scan_flags)
     plan = join.isolated_phrases(plan, rows, wave)
     plan = paragraph.reconcile(trial_cut(plan, flags, wave), backups)
+    plan = preserve_inserts(plan, original)
     # A locally detected restart with a clear break can be difficult to judge
     # from coarse timestamps alone. Resolve a split vote on the actual audio.
     disputed = set()
@@ -728,6 +740,7 @@ def review(folder, plan, progress, call=cli_call):
     plan = takes.finish(plan, checks)
     plan = restarts.finish_leads(plan, checks)
     plan = pauses.after_review(plan, wave, rows)
+    plan = preserve_inserts(plan, original)
     flags.extend(retake_cues.remaining(plan, rows, wave, attempts))
     if checks:
         save(archive / "join-validated.json", checks)

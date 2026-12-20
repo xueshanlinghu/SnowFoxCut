@@ -1,4 +1,4 @@
-"""Map the continuous review clock to original TREC clips (integer project frames)."""
+"""Map the continuous review clock to original TREC and MP4 clips (integer project frames)."""
 
 import hashlib
 import json
@@ -13,21 +13,24 @@ from .cursor import events, sections
 from .library import probe
 from .media import HZ, pcm
 
+MEDIA_SUFFIXES = {".trec", ".mp4"}
+
 
 def local_recording(path, item):
     src = path.parent / re.split(r"[/\\]", item["src"])[-1]
-    if (
-        src.suffix.lower() != ".trec"
-        or not src.is_file()
-        or src.resolve().parent != path.parent
-    ):
-        raise ValueError("工程目录内缺少原录")
+    if src.suffix.lower() not in MEDIA_SUFFIXES:
+        raise ValueError("工程素材仅支持 TREC 和 MP4")
+    if not src.is_file() or src.resolve().parent != path.parent:
+        raise ValueError("工程目录内缺少素材")
     if src.is_symlink():
         raise ValueError("请将原录放在工程目录中")
     return src
 
 
 def media_probe(path):
+    if path.suffix.lower() == ".mp4":
+        # The entire MP4 is playable. TREC metadata must stay outside HTTP ranges.
+        return {**probe(path), "videoBytes": path.stat().st_size}
     return trec_index.inspect(path) or probe(path)
 
 
@@ -110,7 +113,7 @@ def inspect_sources(path, full=False, *, timeline=False, inspected=None):
             media_info[src] = media_probe(src) if timeline else probe(src)
         info = media_info[src]
         if not info["video"] or len(info["audio"]) != 1:
-            raise ValueError("仅支持单音轨 TREC")
+            raise ValueError("素材需要一条视频轨和一条音轨")
         duration = min(
             [info["duration"]]
             + [t["range"][1] / t["editRate"] for t in item["sourceTracks"][:2]]
@@ -220,6 +223,8 @@ def click_times(parts, fps):
     result = []
     for p in parts:
         path = Path(p["path"])
+        if path.suffix.lower() == ".mp4":
+            continue
         if path not in cache:
             cache[path] = events(sections(path))
         first = p.get("offset", 0)

@@ -15,12 +15,15 @@ export type Config = {
   active: string;
   custom: Record<string, Values>;
   agent: Agent;
+  transcriber: string;
+  glossary: { term: string; aliases: string[] }[];
 };
 export type Catalog = {
   config: Config;
   presets: Record<string, Values>;
   limits: Record<string, [number, number, number]>;
   efforts: string[];
+  recommendedTranscriber: string;
 };
 type Store = {
   catalog?: Catalog;

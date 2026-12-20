@@ -50,6 +50,8 @@ def review_timeline(folder, plan, task, auto):
         "revision": plan["revision"],
         "cuts": proposal["cuts"],
         "detection": settings.detection(),
+        "transcriber": prepared.get("transcriber", "whisper"),
+        "glossaryVersion": prepared.get("glossaryVersion", ""),
         **report,
     }
 

@@ -1,8 +1,9 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
-import { X, SlidersHorizontal, Sparkles } from "lucide-react";
+import { X, SlidersHorizontal, Sparkles, BookOpen } from "lucide-react";
 import { txt as t, errorText } from "./i18n";
 import { type Config, useSettings } from "./settings";
+import { GlossaryEditor } from "./GlossaryEditor";
 import { AgentSettings } from "./AgentSettings";
 import { PresetEditor } from "./PresetEditor";
 import type { TaskController } from "./useTasks";
@@ -24,6 +25,7 @@ export function SettingsDialog({
   const [error, fail] = useState(""),
     [pending, wait] = useState(false);
   const agent = name === "agent";
+  const glossary = name === "glossary";
   async function submit(data: Config) {
     wait(true);
     fail("");
@@ -59,7 +61,13 @@ export function SettingsDialog({
         >
           <div className="cc-panelhead">
             <Dialog.Title>
-              {agent ? <Sparkles /> : <SlidersHorizontal />}
+              {glossary ? (
+                <BookOpen />
+              ) : agent ? (
+                <Sparkles />
+              ) : (
+                <SlidersHorizontal />
+              )}
               {t(name).replace(/…$/, "")}
             </Dialog.Title>
             <Dialog.Close aria-label={t("close")}>
@@ -76,7 +84,9 @@ export function SettingsDialog({
           ) : (
             <form onSubmit={(e) => e.preventDefault()}>
               <fieldset disabled={pending}>
-                {agent ? (
+                {glossary ? (
+                  <GlossaryEditor config={initial.config} submit={submit} />
+                ) : agent ? (
                   <AgentSettings
                     catalog={initial}
                     {...{ submit, job, tasks }}

@@ -523,3 +523,24 @@ test("Partial manual override preserves the locked speech on each side through s
   );
   assert.deepEqual(removeEdit(JSON.parse(JSON.stringify(updated)), "a"), old);
 });
+
+test("Selection review extends an adjacent pause and restores it on undo", () => {
+  const pause = { start: 40, end: 75, kind: "停顿", enabled: true };
+  const correction = {
+    start: 21,
+    end: 40,
+    kind: "残留半句",
+    enabled: true,
+    editId: "extra",
+    locked: true,
+  };
+  const result = insertEdits([pause], [correction]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].end, 75);
+  assert.equal(compose(result, 100).total, 46);
+  assert.deepEqual(removeEdit(result, "extra"), [pause]);
+  assert.equal(
+    insertEdits([{ ...pause, locked: true }], [correction]).length,
+    2,
+  );
+});
