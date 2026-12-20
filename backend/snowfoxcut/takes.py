@@ -104,7 +104,7 @@ def nominate(plan, rows, wave):
             or nxt["kind"] not in RETAKES
         ):
             continue
-        if "restartGap" in prev or "restartGap" in nxt:
+        if any("recordingCue" in c or "restartGap" in c for c in (prev, nxt)):
             continue
         a, b = prev["end"], nxt["start"]
         if not 1.2 * fps <= b - a <= 40 * fps or nxt["end"] - prev["start"] > 90 * fps:
@@ -295,6 +295,7 @@ def trailing_take(plan, rows, wave, backups):
             locked(prev)
             or locked(pause)
             or prev["kind"] not in ("重录", "疑似重录")
+            or prev.get("recordingCue")
             or "restartGap" in prev
             or pause["kind"] != "停顿"
             or not (pause["enabled"] or pause["review"])

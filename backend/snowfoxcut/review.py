@@ -18,6 +18,7 @@ from . import (
     pauses,
     repair,
     restarts,
+    retake_cues,
     settings,
     takes,
 )
@@ -59,6 +60,7 @@ def packet(plan, rows, wave, stage):
                 "id": i + 1,
                 "locked": locked(c),
                 **takes.evidence(c, plan, rows, redact),
+                **retake_cues.evidence(c, redact),
                 **({"abandonedLead": True} if "leadFor" in c else {}),
                 **(
                     {"priorEnding": redact(c["priorEnding"])}
@@ -258,7 +260,12 @@ def merge(plan, result, wave, rows=()):
         c = cuts[i]
         if locked(c):
             continue
-        if c["kind"] == paragraph.KIND or "restartGap" in c or "leadFor" in c:
+        if (
+            c["kind"] == paragraph.KIND
+            or "restartGap" in c
+            or "leadFor" in c
+            or "recordingCue" in c
+        ):
             # Both model passes must accept these exact locally padded boundaries.
             confirmed = item["action"] in ("cut", "review") and all(
                 abs(item[k] * fps - c[k]) <= 0.51 for k in ("start", "end")
@@ -273,6 +280,7 @@ def merge(plan, result, wave, rows=()):
             if (
                 not confirmed
                 or "restartGap" in c
+                or "recordingCue" in c
                 or "takeSeries" in c
                 or "leadFor" in c
             ):
@@ -620,6 +628,15 @@ def review(folder, plan, progress, call=cli_call):
         for key in ("blocked", "added", "listen"):
             c.pop(key, None)
     baseline = pause_baseline(plan, wave)
+    audio, stream = timeline_audio(folder)
+    if audio.is_file():
+        plan = retake_cues.nominate(
+            plan,
+            rows,
+            wave,
+            lambda a, b: join.transcribe_clip(pcm(audio, stream, a, b - a)),
+        )
+    attempts = [c["recordingCue"] for c in plan["cuts"] if c.get("recordingCue")]
     groups = paragraph.windows(packet(plan, rows, wave, "paragraph"), wave)
     backups = {}
     if groups:
@@ -705,11 +722,13 @@ def review(folder, plan, progress, call=cli_call):
     repair.retry(
         folder, plan, rows, wave, archive, call, redact, progress, checks, backups
     )
+    retake_cues.finish(plan, checks)
     plan = restore_pauses(plan, baseline, checks)
     plan = restarts.finish(plan, restart_backups, wave)
     plan = takes.finish(plan, checks)
     plan = restarts.finish_leads(plan, checks)
     plan = pauses.after_review(plan, wave, rows)
+    flags.extend(retake_cues.remaining(plan, rows, wave, attempts))
     if checks:
         save(archive / "join-validated.json", checks)
     list(kept(plan))

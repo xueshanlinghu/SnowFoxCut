@@ -6,7 +6,7 @@ from threading import Lock
 
 import numpy as np
 
-from . import paragraph, takes
+from . import paragraph, retake_cues, takes
 from .detect import normalize
 from .library import save
 from .media import HZ, pcm, spans, timeline_audio, transcribe
@@ -232,6 +232,14 @@ def evidence(
             continuation["retainedRight"] = redact(
                 transcribe_clip(edited[round(seam * HZ) :])
             )
+        if c.get("recordingCue"):
+            continuation.update(retake_cues.evidence(c, redact))
+            continuation["retainedLeft"] = redact(
+                transcribe_clip(edited[: round(seam * HZ)])
+            )
+            continuation["retainedRight"] = redact(
+                transcribe_clip(edited[round(seam * HZ) :])
+            )
         if "opening" in c:
             opening = c["opening"]
             if opening["mode"] == "filler":
@@ -362,6 +370,17 @@ def verify(
         verdict, reason = answer["verdict"], redact(answer["reason"])[:400]
         if not normalize(item["original"]) or not normalize(item["edited"]):
             verdict, reason = "unsure", "接缝转写不足，保留原录。"
+        elif item.get("attempts") and (
+            not normalize(item["retainedLeft"]) or not normalize(item["retainedRight"])
+        ):
+            verdict, reason = "unsure", "未能确认重录前后完整口播，保留原录。"
+        elif item.get("attempts") and retake_cues.residual(
+            item["edited"], item["finalOpening"]
+        ):
+            verdict, reason = (
+                "unsure",
+                "剪后仍有疑似录制提示或重复起句，保留原录供试听。",
+            )
         elif repairs is not None and not all(
             normalize(item.get(k, ""))
             for k in ("removed", "retainedLeft", "retainedRight")

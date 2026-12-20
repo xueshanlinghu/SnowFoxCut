@@ -25,7 +25,8 @@ def windows(data, wave):
         if r - l < minimum or l < MIN_TAKE or r > data["duration"] - 1:
             continue
         if any(
-            c["kind"] == KIND and c["start"] < l and c["end"] >= r - 0.55
+            (c["kind"] == KIND and c["start"] < l and c["end"] >= r - 0.55)
+            or (c.get("attempts") and c["start"] < r and c["end"] > l)
             for c in data["candidates"]
         ):
             continue
@@ -161,6 +162,7 @@ def propose(plan, wave, groups, result):
         ]
         if any(
             locked(c)
+            or c.get("recordingCue")
             or c["kind"] == KIND
             or c["start"] / plan["fps"] < a - 0.10
             or c["end"] / plan["fps"] > r

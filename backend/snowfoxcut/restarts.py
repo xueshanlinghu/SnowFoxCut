@@ -56,6 +56,7 @@ def group(plan, rows, wave):
         if (
             not prev
             or locked(prev)
+            or prev.get("recordingCue")
             or locked(current)
             or prev["kind"] not in ("停顿", "疑似重录", "重录")
             or current["kind"] != "停顿"
