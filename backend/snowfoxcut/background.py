@@ -7,8 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
-from . import cam, progressive, quick_preview
-from .cursor import atlas, sections
+from . import cam, cursor, legacy_preview, progressive, quick_preview
 from .media import HZ, envelope, pcm
 
 _pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="preview")
@@ -23,6 +22,12 @@ def recording(folder, plan, slot):
         raise ValueError("录屏不存在")
     path = Path(sources[slot][0])
     link = cam.read_link(folder)
+    if not link and not plan.get("linked") and plan.get("version"):
+        # Standalone imports have a content digest instead of a link file.
+        link = {
+            "path": plan["template"],
+            "media": legacy_preview.standalone_media(plan),
+        }
     if (
         not link
         or path.suffix.lower() != ".trec"
@@ -65,30 +70,23 @@ def _audio(folder, plan):
 
 def _pointers(folder, plan):
     for slot, (path, scale) in enumerate(quick_preview.recordings(plan["parts"])):
-        src = recording(folder, plan, slot)
         work = quick_preview.media_folder(folder, slot)
         work.mkdir(exist_ok=True)
-        if (work / "cursor.png").exists() and (work / "pointer.json").exists():
+        if cursor.cached(work):
             continue
+        src = recording(folder, plan, slot)
         frames = max(
             max(p["sourceFrames"], p["offset"] + p["frames"])
             for p in plan["parts"]
             if p["path"] == path
         )
-        events = []
         with tempfile.TemporaryDirectory(dir=work) as temp:
-            size, _ = atlas(
-                sections(src), scale, Path(temp), frames, plan["fps"], events=events
-            )
+            table = cursor.pointer_table(src, scale, Path(temp), frames, plan["fps"])
             recording(folder, plan, slot)
-            os.replace(Path(temp) / "cursor.png", work / "cursor.png")
-            # This path is private until the complete event table has been encoded.
             event_file = Path(temp) / "pointer.json"
-            event_file.write_bytes(
-                json.dumps(
-                    {"size": size, "events": events}, separators=(",", ":")
-                ).encode()
-            )
+            event_file.write_bytes(json.dumps(table, separators=(",", ":")).encode())
+            # Publish the versioned table last, after the complete sprite sheet.
+            os.replace(Path(temp) / "cursor.png", work / "cursor.png")
             os.replace(event_file, work / "pointer.json")
 
 
@@ -96,9 +94,8 @@ def _finished(folder, plan, kind):
     if kind == "audio":
         return (folder / "voice.wav").exists() and (folder / "wave.json").exists()
     return all(
-        (quick_preview.media_folder(folder, i) / name).is_file()
+        cursor.cached(quick_preview.media_folder(folder, i))
         for i in range(len(quick_preview.recordings(plan["parts"])))
-        for name in ("cursor.png", "pointer.json")
     )
 
 
@@ -121,12 +118,15 @@ def schedule(folder, plan, kind):
 
 def start(folder, plan):
     if plan.get("direct"):
-        for kind in ("audio", "pointer"):
-            schedule(folder, plan, kind)
+        if not plan.get("_legacyPreview"):
+            schedule(folder, plan, "audio")
+        schedule(folder, plan, "pointer")
 
 
 def wait(folder, plan, kind, task=None):
-    if not plan.get("direct"):
+    if kind == "audio" and plan.get("_legacyPreview"):
+        return
+    if not plan.get("direct") and not (kind == "pointer" and plan.get("recordingMap")):
         return
     future = schedule(folder, plan, kind)
     if not future:

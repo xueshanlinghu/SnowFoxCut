@@ -18,6 +18,7 @@ from . import (
     cam,
     codex,
     environment,
+    legacy_preview,
     operations,
     progressive,
     settings,
@@ -65,6 +66,7 @@ def public(plan):
                 "parts",
                 "clicks",
                 "mediaLimits",
+                "_legacyPreview",
             )
         },
     }
@@ -370,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
             folder = JOBS / job
             if not (folder / "edit.json").is_file():
                 return self.send_error(404)
-            plan = load(folder / "edit.json")
+            plan = legacy_preview.playback(folder, load(folder / "edit.json"))
             slots = recordings(plan["parts"]) if plan.get("recordingMap") else []
             slot = int(number or 0)
             if number and slot >= len(slots):
@@ -402,7 +404,13 @@ class Handler(BaseHTTPRequestHandler):
                 else plan["frames"]
             )
             with strip_lock:
-                file = strip(work, frames, plan["fps"], source=src)
+                file = strip(
+                    work,
+                    frames,
+                    plan["fps"],
+                    source=src,
+                    legacy=plan.get("_legacyPreview", False),
+                )
             return self.serve_file(file)
         m = re.fullmatch(
             r"/([a-f0-9]{16})/(data|overview|audio|wave|pointers|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
@@ -416,14 +424,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         if post and action == "overview":
             tiles = read_request(self, 16384).get("tiles")
-            return self.serve_file(overview(folder, load(folder / "edit.json"), tiles))
+            return self.serve_file(
+                overview(
+                    folder,
+                    legacy_preview.playback(folder, load(folder / "edit.json")),
+                    tiles,
+                )
+            )
         if not post:
             if action == "usage":
                 return self.reply(usage.totals(folder))
             if action == "review":
                 return self.reply(get_review(job, folder))
             if action in ("wave", "pointers"):
-                plan = load(folder / "edit.json")
+                plan = legacy_preview.playback(folder, load(folder / "edit.json"))
                 if not plan.get("direct"):
                     return self.send_error(404)
                 if action == "wave":
@@ -473,10 +487,12 @@ class Handler(BaseHTTPRequestHandler):
             if action == "rendered":
                 return self.serve_file(Path(load(folder / "last-render.json")["path"]))
             if action == "data":
-                plan = load_plan(folder)
+                plan = legacy_preview.playback(folder, load_plan(folder))
                 direct = plan.get("direct")
                 if direct:
                     background.start(folder, plan)
+                elif plan.get("recordingMap"):
+                    background.wait(folder, plan, "pointer")
                 pointers = (
                     [
                         load(media_folder(folder, i) / "pointer.json")
@@ -497,7 +513,8 @@ class Handler(BaseHTTPRequestHandler):
                         "mediaCount": len(recordings(plan["parts"])) if direct else 0,
                         "rows": load(folder / "asr.json"),
                         "rendered": load(folder / "preview.json")
-                        if (folder / "preview.mp4").exists()
+                        if not plan.get("recordingMap")
+                        and (folder / "preview.mp4").exists()
                         and (folder / "preview.json").exists()
                         else None,
                     }

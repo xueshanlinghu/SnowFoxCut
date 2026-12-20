@@ -5,7 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import cam, desktop, settings, workspace
+from . import cam, desktop, legacy_preview, settings, workspace
 from .library import save
 from .protection import load_plan
 from .render import kept, render_video
@@ -103,7 +103,9 @@ def render_task(folder, plan, task, data):
         "render", 0, file=path.name, frame=0, total=sum(b - a for a, b in kept(plan))
     )
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".snowfoxcut-") as temp:
-        out = render_video(plan, Path(temp) / "video.mp4", task)
+        out = render_video(
+            legacy_preview.playback(folder, plan), Path(temp) / "video.mp4", task
+        )
         task.report("validate", 99)
         task.commit()
         if fingerprint() != old:

@@ -95,7 +95,7 @@ class QuickPreviewTests(unittest.TestCase):
             ],
         )
 
-    def test_cache_needs_all_sources_and_pointers(self):
+    def test_cache_needs_all_recordings_but_can_rebuild_pointers(self):
         parts = [self.parts[0], {**self.parts[1], "path": "second.trec"}]
         p = {"parts": parts, "recordingMap": [[0, 10, 60, 0], [60, 100, 90, 1]]}
         (self.jobs / "voice.wav").touch()
@@ -107,6 +107,8 @@ class QuickPreviewTests(unittest.TestCase):
                 (folder / name).touch()
         self.assertTrue(quick_preview.ready(self.jobs, p))
         (folder / "pointer.json").unlink()
+        self.assertTrue(quick_preview.ready(self.jobs, p))
+        (folder / "source.mp4").unlink()
         self.assertFalse(quick_preview.ready(self.jobs, p))
 
     def test_codec_mismatch_or_timing_offset_rejected(self):

@@ -1,10 +1,49 @@
 """Decode cursor images and events from Camtasia 2025 TSCM data."""
 
 import io
+import json
 import math
 import struct
+from functools import lru_cache
 
 from PIL import Image
+
+# Independent of the application version. A missing version denotes legacy hotspots.
+POINTER_VERSION = 2
+
+
+def cached(work):
+    try:
+        sheet = (work / "cursor.png").stat()
+        path = work / "pointer.json"
+        stamp = path.stat()
+        return sheet.st_size > 0 and _current(
+            path, stamp.st_ino, stamp.st_mtime_ns, stamp.st_size
+        )
+    except OSError:
+        return False
+
+
+@lru_cache(maxsize=128)
+def _current(path, inode, modified, size):
+    """Only parse a given event file once across simultaneous media requests."""
+    try:
+        table = json.loads(path.read_bytes())
+        return (
+            isinstance(table, dict)
+            and table.get("version") == POINTER_VERSION
+            and isinstance(table.get("size"), int)
+            and isinstance(table.get("events"), list)
+            and bool(table["events"])
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def pointer_table(src, scale, work, frames, fps):
+    events = []
+    size, _ = atlas(sections(src), scale, work, frames, fps, events=events)
+    return {"version": POINTER_VERSION, "size": size, "events": events}
 
 
 def boxes(f, pos, limit):
@@ -84,7 +123,10 @@ def atlas(data, scale, work, frames, fps, *, events=None, target=""):
                 tuple(max(1, round(v * scale)) for v in im.size),
                 Image.Resampling.LANCZOS,
             )
-            images[key] = (sprite, round(x * scale), round(y * scale))
+            # F1 counts hotspot rows from the bottom of the unscaled icon.
+            # F2 screen positions and PNG rows both start at the top.
+            top = im.height - 1 - y
+            images[key] = (sprite, round(x * scale), round(top * scale))
         if math.isfinite(t) and t >= -10:
             changes.append((t, key))
         k += size + 4

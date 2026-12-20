@@ -10,7 +10,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from .cursor import atlas, sections
+from .cursor import pointer_table
 from .library import save
 
 
@@ -25,6 +25,7 @@ def media_folder(folder, slot):
 
 
 def ready(folder, plan):
+    """Missing pointer caches are rebuilt in place and must not force a new edit job."""
     if plan.get("direct"):
         return True
     if not plan.get("recordingMap"):
@@ -32,7 +33,7 @@ def ready(folder, plan):
     return (folder / "voice.wav").is_file() and all(
         (media_folder(folder, i) / name).is_file()
         for i in range(len(recordings(plan["parts"])))
-        for name in ("source.mp4", "cursor.png", "pointer.json", "recording.json")
+        for name in ("source.mp4", "recording.json")
     )
 
 
@@ -245,11 +246,10 @@ def prepare(parts, fps, folder, jobs, task):
             work.mkdir(exist_ok=True)
             src = Path(path)
             cached_media(src, work, jobs, task)
-            events = []
-            size, _ = atlas(
-                sections(src), scale, work, frames[path], fps, events=events
+            save(
+                work / "pointer.json",
+                pointer_table(src, scale, work, frames[path], fps),
             )
-            save(work / "pointer.json", {"size": size, "events": events})
         project_audio(parts, fps, folder, task)
         with wave.open(str(folder / "voice.wav"), "rb") as audio:
             if audio.getnframes() != sum(p["frames"] for p in parts) * (44100 // fps):

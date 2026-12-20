@@ -19,8 +19,8 @@ _samples = ThreadPoolExecutor(max_workers=4, thread_name_prefix="thumbnails")
 WIDTH, HEIGHT, COLUMNS = 176, 99, 12
 
 
-def strip(folder: Path, frames=None, fps=None, source=None):
-    target = folder / "filmstrip.jpg"
+def strip(folder: Path, frames=None, fps=None, source=None, *, legacy=False):
+    target = folder / ("raw-filmstrip.jpg" if legacy else "filmstrip.jpg")
     if target.exists():
         return target
     if frames is None:
@@ -62,7 +62,7 @@ def strip(folder: Path, frames=None, fps=None, source=None):
         offset = min(i, len(data) // stride - 1) * stride
         thumb = Image.frombytes("RGB", (WIDTH, HEIGHT), data[offset : offset + stride])
         sheet.paste(thumb, ((i % COLUMNS) * WIDTH, (i // COLUMNS) * HEIGHT))
-    tmp = folder / "filmstrip.part.jpg"
+    tmp = target.with_suffix(".part.jpg")
     sheet.save(tmp, quality=90)
     tmp.replace(target)
     return target
@@ -134,6 +134,8 @@ def overview(folder, plan, tiles):
                 else media_folder(folder, slot) / "source.mp4"
             )
     key = hashlib.sha256(json.dumps(tiles).encode()).hexdigest()[:24]
+    if plan.get("_legacyPreview"):
+        key = "raw-" + key
     target = folder / f"overview-{key}.jpg"
     if target.is_file():
         try:
@@ -149,7 +151,9 @@ def overview(folder, plan, tiles):
     cached = {}
     try:
         for i, (slot, n) in enumerate(tiles):
-            full = media_folder(folder, slot) / "filmstrip.jpg"
+            full = media_folder(folder, slot) / (
+                "raw-filmstrip.jpg" if plan.get("_legacyPreview") else "filmstrip.jpg"
+            )
             if slot not in cached:
                 cached[slot] = Image.open(full) if full.is_file() else None
             image = cached[slot]
