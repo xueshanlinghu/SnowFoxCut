@@ -16,7 +16,7 @@ from .protection import locked
 RETAKES = {"疑似重录", "重录", KIND}
 
 
-def earlier_context(rows, cuts, fps, start, text, redact):
+def earlier_context(rows, cuts, fps, start, text, redact, *, following=3):
     """Retrieve a few earlier excerpts that are still present in the proposed edit."""
     # Repeated product names and version numbers alone cannot establish coverage.
     query = re.sub("[a-z0-9]+", " ", normalize(text))
@@ -33,7 +33,7 @@ def earlier_context(rows, cuts, fps, start, text, redact):
         if match.size < 4:
             continue
         section = []
-        for r in rows[max(0, i - 2) : i + 4]:
+        for r in rows[max(0, i - 2) : i + following + 1]:
             if r["window"] != row["window"] or r["end"] > start - 2:
                 continue
             if any(

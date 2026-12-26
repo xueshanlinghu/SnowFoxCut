@@ -147,7 +147,13 @@ export function SelectionDialog({
                 </div>
               )}
               <div className="selection-impact">
-                {tr(localOnly ? "pauseLocal" : "rangeRisk")}
+                {tr(
+                  localOnly
+                    ? "pauseLocal"
+                    : !focused || picked.includes("speech")
+                      ? "rangeHistoryRisk"
+                      : "rangeRisk",
+                )}
               </div>
               {processing && (
                 <p role="status">

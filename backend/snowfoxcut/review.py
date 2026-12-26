@@ -130,7 +130,7 @@ def cli_call(data, directory, *, task=None):
         if stage == "repair":
             skill += "\n" + SKILL.with_name("repair.md").read_text()
         if template == "join" and any(
-            "retainedContinuation" in x for x in data["items"]
+            "retainedContinuation" in x or "earlierRetained" in x for x in data["items"]
         ):
             skill += "\n" + SKILL.with_name("join-paragraph.md").read_text()
         schema = SKILL.with_name(template + ".schema.json")
@@ -751,15 +751,6 @@ def review(folder, plan, progress, call=cli_call):
     if checks:
         report["joins"] = checks
     if groups:
-        report["paragraphs"] = {
-            "checked": len(groups),
-            "applied": sum(
-                c["enabled"]
-                and c["kind"] == paragraph.KIND
-                and not locked(c)
-                and any(c["end"] == b and c["start"] >= a for a, b in backups)
-                for c in plan["cuts"]
-            ),
-        }
+        report["paragraphs"] = paragraph.stats(groups, plan)
     save(archive / "report.json", report)
     return plan, report

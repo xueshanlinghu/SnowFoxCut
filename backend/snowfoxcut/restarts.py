@@ -221,7 +221,7 @@ def _opening(rows, wave, gaps, left, right, fps):
             return frame, first, again, prev["text"]
 
 
-def phrase(rows, gaps, left, right, fps):
+def phrase(rows, gaps, left, right, fps, *, lookback=10):
     """Try a full breath group before a restart, even if ASR joined two clauses.
 
     Approximate a split inside a row only for matching. The frame comes from
@@ -255,7 +255,7 @@ def phrase(rows, gaps, left, right, fps):
     if len(following) < 7:
         return None
     for a, b in reversed(gaps):
-        if b - a < 0.18 or not 0.5 <= left - b <= 10:
+        if b - a < 0.18 or not 0.5 <= left - b <= lookback:
             continue
         first = text(b, left)
         if len(first) < 7:

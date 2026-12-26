@@ -167,6 +167,32 @@ def repeat_evidence(item):
     )
 
 
+def prior_evidence(plan, rows, cut, spoken, redact):
+    """Look for earlier coverage only in speech retained in this trial."""
+    fps = plan["fps"]
+    start = cut["start"] / fps
+    deleted = [c for c in plan["cuts"] if c["enabled"]]
+    excerpts = takes.earlier_context(
+        rows, deleted, fps, start, spoken, redact, following=5
+    )
+    if not excerpts:
+        return {}
+    data = {"earlierRetained": excerpts}
+    # Supply the actual transition into a recap, not an inferred topic label.
+    for row in reversed(rows):
+        if not start - 90 <= row["start"] < row["end"] <= start:
+            continue
+        if not re.search("总结|小结|回顾|归纳|预告", row["text"]):
+            continue
+        if not any(
+            c["start"] < row["end"] * fps and c["end"] > row["start"] * fps
+            for c in deleted
+        ):
+            data["sectionCue"] = [row["start"], row["end"], redact(row["text"])[:120]]
+            break
+    return data
+
+
 def evidence(
     folder, plan, rows, wave, indices, redact, seconds=5, *, full_review=False
 ):
@@ -236,7 +262,10 @@ def evidence(
             )
         if c.get("selectionRetake"):
             retry = c["selectionRetake"]
-            continuation["restartGap"] = retry["restartGap"]
+            if "restartGap" in retry:
+                continuation["restartGap"] = retry["restartGap"]
+            if c.get("selectionPrior"):
+                continuation.update(c["selectionPrior"])
             # Use the retained rows already sent for this selection. The answer
             # to a repeated question can start beyond the five-second join clip.
             at = retry["resume"] / fps
@@ -281,6 +310,25 @@ def evidence(
                 firstAttempt=redact(c["text"]),
                 retainedRight=redact(transcribe_clip(edited[round(seam * HZ) :])),
             )
+        original_text = redact(transcribe_clip(original))
+        edited_text = redact(transcribe_clip(edited))
+        removed_text = (
+            redact(transcribe_clip(removed))
+            if len(removed) >= HZ // 2 and np.max(np.abs(removed)) > 0.01
+            else ""
+        )
+        if extended and not c.get("takeSeries"):
+            # A paragraph proposal can quote only its opening. Match the
+            # independently transcribed take, including the details at its end.
+            continuation.update(
+                prior_evidence(
+                    plan,
+                    rows,
+                    c,
+                    removed_text or c.get("text") or "".join(excerpt),
+                    redact,
+                )
+            )
         items.append(
             {
                 "id": i + 1,
@@ -293,11 +341,9 @@ def evidence(
                 ),
                 **({"restartGap": c["restartGap"]} if "restartGap" in c else {}),
                 **continuation,
-                "original": redact(transcribe_clip(original)),
-                "edited": redact(transcribe_clip(edited)),
-                "removed": redact(transcribe_clip(removed))
-                if len(removed) >= HZ // 2 and np.max(np.abs(removed)) > 0.01
-                else "",
+                "original": original_text,
+                "edited": edited_text,
+                "removed": removed_text,
                 "quietInside": [[l / 100, r / 100] for l, r in quiet],
                 "joinSeconds": seam,
                 "removedSeconds": round((b - a) / fps, 3),

@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from . import asr, join, pauses, selection_log, settings
+from . import asr, join, pauses, selection_history, selection_log, settings
 from . import selection_speech as speech
 from .library import save
 from .media import HZ, envelope, pcm, spans, timeline_audio, transcribe
@@ -381,20 +381,22 @@ def focused_trials(packet, result):
         return result
     items = []
     for c in result["cuts"]:
-        if c.get("kind") in speech.SPEECH and c.get("restart") is True:
+        if c.get("kind") in speech.SPEECH:
             matches = [
                 r
                 for r in packet.get("retakes", [])
-                if r["start"] <= c["start"] < c["end"] <= r["resume"]
+                if (r.get("history") or c.get("restart") is True)
+                and r["start"] <= c["start"] < c["end"] <= r["resume"]
             ]
             if len(matches) == 1:
                 c = {
                     **c,
                     "start": matches[0]["start"],
                     "end": matches[0]["end"],
+                    "kind": "重录" if matches[0].get("history") else c["kind"],
                     "confirmed": True,
                 }
-            elif not c.get("confirmed"):
+            elif c.get("restart") is True and not c.get("confirmed"):
                 c = {**c, "confirmed": True}
         items.append(c)
     # A missed long restart still gets a second, independent join check.
@@ -406,7 +408,9 @@ def focused_trials(packet, result):
                     "kind": "重录",
                     "confirmed": True,
                     "restart": True,
-                    "reason": "长停顿后重新起句，已核对剪后衔接。",
+                    "reason": "复核曾保留的重录范围，按当前接缝重新判断。"
+                    if r.get("history")
+                    else "长停顿后重新起句，已核对剪后衔接。",
                     "before": r["first"],
                     "after": r["again"],
                 }
@@ -461,7 +465,23 @@ def _review(folder, plan, data, call, semantic, bounds, directory, log):
     if semantic:
         packet = evidence(folder, plan, data["start"], data["end"], semantic)
         if set(semantic) & speech.SPEECH:
-            packet["retakes"] = speech.retakes(plan, packet, wave)
+            requested = bool(priority & speech.SPEECH)
+            lookback = 20 if requested else 10
+            local = speech.retakes(plan, packet, wave, lookback=lookback)
+            history = (
+                selection_history.candidates(folder, plan, packet, wave)
+                if requested or data.get("scope") == "all"
+                else []
+            )
+            packet["retakes"] = selection_history.combine(
+                local, history, wave, plan["fps"]
+            )
+            log["reusedRanges"] = [
+                [r["start"], r["end"]] for r in packet["retakes"] if r.get("history")
+            ]
+            log["retakeLookbackSeconds"] = lookback
+            log["historicalRanges"] = [[r["start"], r["end"]] for r in history]
+            log["localRetakeRanges"] = [[r["start"], r["end"]] for r in local]
         packet["transcriber"] = settings.current().get("transcriber", "whisper")
         log["stage"] = "agent"
         log["retakeRanges"] = [
@@ -520,6 +540,22 @@ def _review(folder, plan, data, call, semantic, bounds, directory, log):
                 key=lambda c: c["start"],
             ),
         }
+        # Retrieve context only for whole retakes. Never send the project
+        # transcript or the previous Agent's verdict as part of a selection.
+        transcript = None
+        for c in trial["cuts"]:
+            matched = c.get("selectionRetake")
+            if not matched or not (
+                matched.get("history") or c["end"] - c["start"] >= 10 * plan["fps"]
+            ):
+                continue
+            if not (priority & speech.SPEECH or data.get("scope") == "all"):
+                continue
+            if transcript is None:
+                transcript = load(asr.transcript_path(folder, plan))
+            c["selectionPrior"] = join.prior_evidence(
+                trial, transcript, c, matched["first"], redact
+            )
         log["stage"] = "join"
         checks = join.verify(
             folder,
@@ -537,6 +573,13 @@ def _review(folder, plan, data, call, semantic, bounds, directory, log):
             only=targets,
         )
         log["joinChecks"] = checks
+        verified = {(c["start"], c["end"]): c["reason"] for c in checks if c["enabled"]}
+        for edit in edits:
+            key = edit["start"], edit["end"]
+            if key in verified:
+                edit["note"] = verified[key]
+        if verified:
+            summary = f"剪后校验通过 {len(verified)} 处口播剪口。"
         rejected = [c for c in checks if not c["enabled"]]
         if rejected:
             if data.get("scope"):

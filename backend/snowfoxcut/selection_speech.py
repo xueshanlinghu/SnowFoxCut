@@ -115,7 +115,7 @@ def candidate_for(packet, start, end):
     return None
 
 
-def retakes(plan, packet, wave):
+def retakes(plan, packet, wave, *, lookback=10):
     """Find a breath for the complete first take, including an already shortened gap."""
     fps = plan["fps"]
     profile = values()
@@ -146,7 +146,7 @@ def retakes(plan, packet, wave):
             )
             if not bridge and right * fps > hi:
                 continue
-            match = restarts.phrase(rows, gaps, left, right, fps)
+            match = restarts.phrase(rows, gaps, left, right, fps, lookback=lookback)
             if not match:
                 continue
             start, first, again, previous = match

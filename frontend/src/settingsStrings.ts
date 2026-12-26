@@ -65,6 +65,10 @@ export const settingsStrings: Record<string, string[]> = {
     "未找到可安全压缩的停顿（阈值 {{seconds}} 秒）。",
     "No pause could be safely shortened (threshold {{seconds}} s).",
   ],
+  rangeHistoryRisk: [
+    "剪辑 Agent 会收到选区及邻近的转写、时间和声音特征。整段重录还会核对相关前文，可能消耗额度。",
+    "The editing Agent receives local transcripts, timing and audio features. Long retakes may include relevant earlier excerpts. Uses quota.",
+  ],
   rangeRisk: [
     "将向剪辑 Agent 发送选区及前后各最多 5 秒的转写、时间和声音特征，可能消耗额度。",
     "Shares transcripts, timings and audio metrics for the selection and up to 5 seconds on each side. May use quota.",

@@ -211,3 +211,18 @@ def reconcile(plan, backups):
                     }
                 )
     return {**plan, "cuts": sorted(restored, key=lambda t: t["start"])}
+
+
+def stats(groups, plan):
+    """A merged retake can start earlier yet resolve the same reviewed gap."""
+    endings = [
+        c["end"] / plan["fps"]
+        for c in plan["cuts"]
+        if c["kind"] == KIND and c["enabled"] and not locked(c)
+    ]
+    return {
+        "checked": len(groups),
+        "applied": sum(
+            any(g["gap"][0] <= end <= g["gap"][1] for end in endings) for g in groups
+        ),
+    }
