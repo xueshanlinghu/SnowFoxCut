@@ -44,10 +44,10 @@ import { txt as t, osText } from "./i18n";
 import { keys } from "./platform";
 import type { Command } from "./desktopTypes";
 import type { Job } from "./model";
+import { recentProjects } from "./recentProjects";
 const menus: Record<string, ([string, LucideIcon] | null)[]> = {
   file: [
     ["open", FolderOpen],
-    ["openFolder", Folder],
     ["recent", Clock3],
     null,
     ["save", Save],
@@ -102,12 +102,90 @@ const menus: Record<string, ([string, LucideIcon] | null)[]> = {
     ["about", Info],
   ],
 };
-export function MenuBar({ actions }: { actions: Record<string, Command> }) {
+
+function ProjectTitle({ project: j }: { project: Job }) {
+  const title =
+    j.name
+      .replace(/【[^】]+】/, "")
+      .replace("SnowFoxCut-", "")
+      .trim() || j.name;
+  const m = title.match(/^(\d+\.\d+(?: V\d+)?)(?:\s+|$)/);
+  return (
+    <>
+      {m && <b>{m[1]}</b>}
+      <span>{title.slice(m?.[0].length || 0)}</span>
+    </>
+  );
+}
+
+type Projects = {
+  job: string;
+  jobs: Job[];
+  switchTo: (id: string) => void;
+};
+
+function RecentMenu({
+  job,
+  jobs,
+  switchTo,
+  disabled,
+}: Projects & { disabled: boolean }) {
+  const list = recentProjects(jobs, job);
+  return (
+    <Menu.Sub>
+      <Menu.SubTrigger
+        className="cc-choice cc-recent-trigger"
+        data-command="recent"
+        disabled={disabled || !list.length}
+      >
+        <Clock3 />
+        <span>{t("recent")}</span>
+        <ChevronRight />
+      </Menu.SubTrigger>
+      <Menu.Portal>
+        <Menu.SubContent
+          className="cc-pop cc-dropdown cc-recent-menu"
+          collisionPadding={8}
+          sideOffset={4}
+          alignOffset={-6}
+          loop
+        >
+          {list.map((j) => (
+            <Menu.Item
+              className="cc-choice"
+              key={j.id}
+              textValue={j.name}
+              title={j.path || j.name}
+              aria-current={j.id === job ? "true" : undefined}
+              onSelect={() => window.setTimeout(() => switchTo(j.id), 0)}
+            >
+              <ProjectTitle project={j} />
+              {j.id === job && <Check />}
+            </Menu.Item>
+          ))}
+        </Menu.SubContent>
+      </Menu.Portal>
+    </Menu.Sub>
+  );
+}
+
+export function MenuBar({
+  actions,
+  ...projects
+}: Projects & { actions: Record<string, Command> }) {
   function items(group: string) {
     return menus[group].map((row, i) => {
       if (!row) return <Menu.Separator key={i} className="cc-rule" />;
       const [id, Icon] = row,
         command = actions[id];
+      if (id === "recent")
+        return (
+          <RecentMenu
+            key={id}
+            {...projects}
+            disabled={!!actions.open.disabled}
+          />
+        );
       const props = {
         className: "cc-choice",
         "data-command": id,
@@ -193,6 +271,7 @@ export function MenuBar({ actions }: { actions: Record<string, Command> }) {
     </Menu.Root>
   );
 }
+
 export function ProjectSwitch({
   open,
   setOpen,
@@ -200,33 +279,18 @@ export function ProjectSwitch({
   jobs,
   choose,
   switchTo,
-}: {
+}: Projects & {
   open: boolean;
   setOpen: (x: boolean) => void;
-  job: string;
-  jobs: Job[];
   choose: () => void;
-  switchTo: (x: string) => void;
 }) {
   const [query, search] = useState("");
   const current = jobs.find((j) => j.id === job);
-  const list = jobs.filter((j) =>
-    (j.name + " " + (j.path || ""))
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
-  );
-  function name(j: Job) {
-    const title = j.name
-      .replace(/【[^】]+】/, "")
-      .replace("SnowFoxCut-", "")
-      .trim();
-    const m = title.match(/^(\d+\.\d+(?: V\d+)?)(?:\s+|$)/);
-    return (
-      <>
-        {m && <b>{m[1]}</b>}
-        <span>{title.slice(m?.[0].length || 0)}</span>
-      </>
-    );
+  const list = recentProjects(jobs, job, query);
+  function select(id: string) {
+    search("");
+    setOpen(false);
+    switchTo(id);
   }
   return (
     <div className="cc-center">
@@ -242,7 +306,7 @@ export function ProjectSwitch({
           title={current?.path || current?.name || t("switchProject")}
           aria-label={t("switchProject")}
         >
-          {current ? name(current) : t("localProject")}
+          {current ? <ProjectTitle project={current} /> : t("localProject")}
           <ChevronDown />
         </Pop.Trigger>
         <Pop.Portal>
@@ -259,14 +323,17 @@ export function ProjectSwitch({
                 placeholder={t("search")}
                 onChange={(e) => search(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && list.length) {
-                    setOpen(false);
-                    switchTo(list[0].id);
+                  if (
+                    e.key === "Enter" &&
+                    !e.nativeEvent.isComposing &&
+                    list.length
+                  ) {
+                    select(list[0].id);
                   }
                 }}
               />
             </label>
-            <small>{t("recentLabel")}</small>
+            <small>{t(query.trim() ? "projectMatches" : "recentLabel")}</small>
             <div className="cc-recent">
               {list.map((j) => (
                 <button
@@ -274,12 +341,9 @@ export function ProjectSwitch({
                   key={j.id}
                   title={j.path || j.name}
                   data-selected={j.id === job}
-                  onClick={() => {
-                    setOpen(false);
-                    switchTo(j.id);
-                  }}
+                  onClick={() => select(j.id)}
                 >
-                  {name(j)}
+                  <ProjectTitle project={j} />
                   {j.linked ? <Files /> : <small>{t("temp")}</small>}
                   {j.id === job && <Check />}
                 </button>
@@ -289,6 +353,7 @@ export function ProjectSwitch({
             <hr />
             <button
               onClick={() => {
+                search("");
                 setOpen(false);
                 choose();
               }}

@@ -48,9 +48,14 @@ def load(path):
 
 
 def plans():
-    return sorted(
-        JOBS.glob("*/edit.json"), key=lambda f: f.stat().st_mtime, reverse=True
-    )
+    def last_used(edit):
+        visited = edit.with_name("last-opened")
+        modified = edit.stat().st_mtime_ns
+        return (
+            max(modified, visited.stat().st_mtime_ns) if visited.exists() else modified
+        )
+
+    return sorted(JOBS.glob("*/edit.json"), key=last_used, reverse=True)
 
 
 def public(plan):
@@ -434,7 +439,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             return self.serve_file(file)
         m = re.fullmatch(
-            r"/([a-f0-9]{16})/(data|overview|audio|wave|pointers|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
+            r"/([a-f0-9]{16})/(data|visited|overview|audio|wave|pointers|preview|save|write|render|review|accept|restore|selection|reveal|reload|discard|rendered|usage)",
             path,
         )
         if not m:
@@ -443,6 +448,10 @@ class Handler(BaseHTTPRequestHandler):
         folder = JOBS / job
         if not (folder / "edit.json").is_file():
             return self.send_error(404)
+        if post and action == "visited":
+            read_request(self, 256)
+            (folder / "last-opened").touch()
+            return self.reply({"ok": True})
         if post and action == "overview":
             tiles = read_request(self, 16384).get("tiles")
             return self.serve_file(

@@ -137,3 +137,39 @@ test("Priority threshold follows preset and still excludes silent waits", () => 
   assert.equal(speechIndex(rows, wave, 30, 6)(cut), false);
   assert.equal(speechIndex(rows, Array(500).fill(-60), 30, 4)(cut), false);
 });
+
+import { recentProjects } from "./src/recentProjects.ts";
+
+test("Both recent lists include the current project and at most eleven others", () => {
+  const history = Array.from({ length: 25 }, (_, n) => ({
+    id: String(n),
+    name: "Recording " + n,
+    path: "/projects/" + n + ".tscproj",
+  }));
+  const recent = recentProjects(history, "22");
+  assert.equal(recent.length, 12);
+  assert.deepEqual(recent, [history[22], ...history.slice(0, 11)]);
+  assert.deepEqual(recentProjects(history, ""), history.slice(0, 12));
+  assert.deepEqual(recentProjects([], ""), []);
+  assert.deepEqual(recentProjects(history, "22", " RECORDING 22 "), [
+    history[22],
+  ]);
+  assert.deepEqual(recentProjects(history, "22", "14.TSCPROJ"), [history[14]]);
+  assert.equal(recentProjects(history, "", "recording").length, 12);
+  assert.equal(history.length, 25);
+  assert.equal(history[0].id, "0");
+});
+
+test("A linked project occupies one recent slot and distinct copies remain accessible", () => {
+  const latest = { id: "first", name: "Demo", path: "/a/demo.tscproj" };
+  const older = { ...latest, id: "older", name: "Demo V2" };
+  const other = { ...latest, id: "second", path: "/b/demo.tscproj" };
+  const copies = [
+    { id: "a", name: "Demo" },
+    { id: "b", name: "Demo" },
+  ];
+  const history = [latest, older, other, ...copies];
+  assert.deepEqual(recentProjects(history, ""), [latest, other, ...copies]);
+  assert.deepEqual(recentProjects(history, "older"), [older, other, ...copies]);
+  assert.deepEqual(recentProjects(history, "", "V2"), [older]);
+});

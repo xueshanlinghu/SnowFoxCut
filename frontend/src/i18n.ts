@@ -8,7 +8,6 @@ import { editorStrings, summaries } from "./editorStrings";
 
 const localeKey = preferenceKey("locale");
 const other: Record<string, string[]> = {
-  openFolder: ["打开工程文件夹…", "Open project folder…"],
   switchProject: ["切换工程或版本", "Switch project or version"],
   none: ["暂无后台任务", "No background tasks"],
   working: ["处理中", "Working"],

@@ -239,6 +239,9 @@ function App() {
       rendered={() => {
         if (session === requestId.current) {
           setOpening(false);
+          // Record successful previews, including switches that make no edits.
+          if (!data.disk.error)
+            void request("/" + job + "/visited", {}).catch(() => {});
           setOpened({
             id: "visible-" + session,
             kind: "open",

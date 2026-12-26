@@ -81,7 +81,8 @@ body {
   min-width: 0;
 }
 .cc-project b,
-.cc-projects b {
+.cc-projects b,
+.cc-recent-menu b {
   font-weight: 610;
   font-variant-numeric: tabular-nums;
   color: var(--blue);
@@ -160,7 +161,8 @@ body {
 }
 .cc-choice kbd,
 .cc-choice > span:last-child:not(:first-child),
-.cc-mini .cc-choice svg {
+.cc-mini .cc-choice svg,
+.cc-recent-trigger svg:last-child {
   margin-left: auto;
 }
 .cc-choice kbd,
@@ -187,6 +189,27 @@ body {
 }
 .cc-mini {
   width: 142px;
+}
+.cc-dropdown.cc-recent-menu {
+  width: min(
+    456px,
+    calc(100vw - 16px),
+    var(--radix-menubar-content-available-width, 456px)
+  );
+  overscroll-behavior: contain;
+}
+.cc-recent-menu .cc-choice {
+  gap: 8px;
+}
+.cc-recent-menu .cc-choice span {
+  flex: 1;
+  margin-left: 0;
+}
+.cc-recent-menu .cc-choice[aria-current] svg {
+  color: var(--blue);
+}
+.cc-recent-menu .cc-choice b {
+  flex: none;
 }
 .cc-projects {
   padding: 8px;
@@ -670,7 +693,24 @@ body {
     display: block;
   }
   .cc-dropdown {
-    width: min(260px, calc(100vw - 16px));
+    width: min(
+      260px,
+      var(--radix-menubar-content-available-width, calc(100vw - 16px))
+    );
+  }
+  .cc-recent-menu .cc-choice {
+    padding-inline: 6px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .cc-recent-menu .cc-choice span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.4;
+    margin-block: 5px;
   }
   .cc-mini {
     width: 120px;

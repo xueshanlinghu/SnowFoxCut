@@ -90,8 +90,8 @@ export function Toolbar({
     }
     go();
   }
-  function pick(folder = false) {
-    void transition(() => void tasks.submit("/open", { folder }));
+  function pick() {
+    void transition(() => void tasks.submit("/open", {}));
   }
   function switchTo(id: string) {
     if (id !== job) void transition(() => switchJob(id));
@@ -100,9 +100,7 @@ export function Toolbar({
     request(base + "reveal", { target }).catch((e) => tasks.fail(errorText(e)));
   }
   const actions: Record<string, Command> = {
-    open: { run: () => pick(), disabled: busy },
-    openFolder: { run: () => pick(true), disabled: busy },
-    recent: { run: () => setRecent(true), disabled: busy },
+    open: { run: pick, disabled: busy },
     ...Object.fromEntries(
       [
         "language",
@@ -209,13 +207,13 @@ export function Toolbar({
           SnowFoxCut
         </div>
         <i />
-        <MenuBar actions={actions} />
+        <MenuBar actions={actions} job={job} jobs={jobs} switchTo={switchTo} />
         <ProjectSwitch
           open={recent}
           setOpen={setRecent}
           job={job}
           jobs={jobs}
-          choose={() => pick()}
+          choose={pick}
           switchTo={switchTo}
         />
         <div className="cc-right">
